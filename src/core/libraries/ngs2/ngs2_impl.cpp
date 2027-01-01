@@ -684,7 +684,14 @@ s32 ApplyVoiceParam(const HandleEntry& entry, const OrbisNgs2VoiceParamHeader& h
     const u32 maxPorts = rack.config.option.maxPorts;
     const auto sizeIs = [&](size_t size) { return header.size == size; };
 
-    switch (static_cast<VoiceParamId>(header.id)) {
+    // Custom racks number their module parameters by rack id (0x4001nnnn for a custom sampler),
+    // with the same low half as the built-in rack (0x1000nnnn).
+    u32 param_id = header.id;
+    if (rack.config.customId && (param_id >> 16) == rack.config.customId) {
+        param_id = (static_cast<u32>(rack.config.id) << 16) | (param_id & 0xffff);
+    }
+
+    switch (static_cast<VoiceParamId>(param_id)) {
     case VoiceParamId::MatrixLevels: {
         if (!sizeIs(sizeof(OrbisNgs2VoiceMatrixLevelsParam))) {
             return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_SIZE;
@@ -855,7 +862,7 @@ s32 ApplyVoiceParam(const HandleEntry& entry, const OrbisNgs2VoiceParamHeader& h
         return ORBIS_OK;
     }
     default: {
-        const u32 family = header.id & 0xF0000000;
+        const u32 family = param_id & 0xF0000000;
         if (rack.config.customId) {
             LOG_WARNING(Lib_Ngs2, "Unimplemented custom voice param id {:#x}", header.id);
             return ORBIS_OK;

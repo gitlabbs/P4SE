@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #pragma once
 
@@ -72,7 +73,7 @@ u32 PS4_SYSV_ABI sceGnmDrawInitDefaultHardwareState200(u32* cmdbuf, u32 size);
 u32 PS4_SYSV_ABI sceGnmDrawInitDefaultHardwareState350(u32* cmdbuf, u32 size);
 u32 PS4_SYSV_ABI sceGnmDrawInitToDefaultContextState(u32* cmdbuf, u32 size);
 u32 PS4_SYSV_ABI sceGnmDrawInitToDefaultContextState400(u32* cmdbuf, u32 size);
-int PS4_SYSV_ABI sceGnmDrawOpaqueAuto();
+s32 PS4_SYSV_ABI sceGnmDrawOpaqueAuto(u32* cmdbuf, u32 size, u32 flags);
 bool PS4_SYSV_ABI sceGnmDriverCaptureInProgress();
 u32 PS4_SYSV_ABI sceGnmDriverInternalRetrieveGnmInterface();
 u32 PS4_SYSV_ABI sceGnmDriverInternalRetrieveGnmInterfaceForGpuDebugger();

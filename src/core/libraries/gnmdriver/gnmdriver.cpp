@@ -1,9 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #include "core/libraries/kernel/equeue.h"
 #include "gnm_error.h"
 #include "gnmdriver.h"
+
+#include <algorithm>
 
 #include "common/assert.h"
 #include "common/debug.h"
@@ -857,8 +860,19 @@ u32 PS4_SYSV_ABI sceGnmDrawInitToDefaultContextState400(u32* cmdbuf, u32 size) {
     return CtxInitPacketSize;
 }
 
-int PS4_SYSV_ABI sceGnmDrawOpaqueAuto() {
-    LOG_ERROR(Lib_GnmDriver, "(STUBBED) called");
+// Ported from negroISO/doax3-fortune-pc (GPL-2.0). The game reserves seven DWORDs and advances past
+// them on success, so leaving them unwritten executes stale packets and freezes the GPU.
+s32 PS4_SYSV_ABI sceGnmDrawOpaqueAuto(u32* cmdbuf, u32 size, u32 flags) {
+    LOG_TRACE(Lib_GnmDriver, "called");
+    if (!cmdbuf || size != 7 || (flags & 0x1ffffffe) != 0) {
+        return -1;
+    }
+    std::fill_n(cmdbuf, size, 0u);
+    constexpr u32 UseOpaque = 1u << 6;
+    cmdbuf = WritePacket<PM4ItOpcode::DrawIndexAuto>(
+        cmdbuf, PM4ShaderType::ShaderGraphics, 0u,
+        (g_libkernel->sceKernelIsNeoMode() ? flags & 0xe0000000u : 0u) | UseOpaque | 2u);
+    WriteNop<3>(cmdbuf);
     return ORBIS_OK;
 }
 

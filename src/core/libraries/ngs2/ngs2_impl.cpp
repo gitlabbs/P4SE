@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -879,6 +881,64 @@ s32 ApplyVoiceParam(const HandleEntry& entry, const OrbisNgs2VoiceParamHeader& h
     }
 }
 
+/// Every few seconds, writes how far sound gets through the render graph.
+void ReportRender(std::span<const std::shared_ptr<Rack>> samplerRacks,
+                  std::span<const std::shared_ptr<Rack>> effectRacks,
+                  std::span<const std::shared_ptr<Rack>> masteringRacks,
+                  std::span<const std::vector<float>> output) {
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point next{};
+    static u32 reports = 0;
+    static float peak = 0.0f;
+    static u32 most_playing = 0;
+    static u32 most_routed = 0;
+
+    u32 setup = 0;
+    u32 playing = 0;
+    u32 routed = 0;
+    for (const auto& rack : samplerRacks) {
+        for (const auto& runtime : rack->runtime) {
+            setup += runtime.sampler.IsSetup();
+            if (!runtime.sampler.IsSetup() || !runtime.sampler.playing) {
+                continue;
+            }
+            ++playing;
+            routed += std::ranges::any_of(
+                runtime.ports, [](const VoicePort& port) { return port.destHandle != 0; });
+        }
+    }
+    most_playing = std::max(most_playing, playing);
+    most_routed = std::max(most_routed, routed);
+    for (const auto& samples : output) {
+        for (const float sample : samples) {
+            peak = std::max(peak, std::abs(sample));
+        }
+    }
+
+    const auto now = Clock::now();
+    if (now < next || reports >= 60) {
+        return;
+    }
+    next = now + std::chrono::seconds(5);
+    ++reports;
+    const auto buses = [](std::span<const std::shared_ptr<Rack>> racks) {
+        u32 count = 0;
+        for (const auto& rack : racks) {
+            for (const auto& runtime : rack->runtime) {
+                count += runtime.mastering.IsSetup() && runtime.mastering.playing;
+            }
+        }
+        return count;
+    };
+    LOG_INFO(Lib_Ngs2,
+             "Render: samplers set up {}, most playing {}, of those routed {}, effect buses {}, "
+             "mastering {}, output peak {:.4f}",
+             setup, most_playing, most_routed, buses(effectRacks), buses(masteringRacks), peak);
+    peak = 0.0f;
+    most_playing = 0;
+    most_routed = 0;
+}
+
 void RenderSystem(System& system, std::span<const OrbisNgs2RenderBufferInfo> buffers, u32 grain) {
     std::vector<std::shared_ptr<Rack>> samplerRacks;
     std::vector<std::shared_ptr<Rack>> effectRacks;
@@ -1003,6 +1063,8 @@ void RenderSystem(System& system, std::span<const OrbisNgs2RenderBufferInfo> buf
             written[bufIdx] = true;
         }
     }
+
+    ReportRender(samplerRacks, effectRacks, masteringRacks, output);
 
     for (size_t i = 0; i < buffers.size(); ++i) {
         if (written[i]) {
@@ -1563,17 +1625,28 @@ s32 VoiceControl(OrbisNgs2Handle voiceHandle, const OrbisNgs2VoiceParamHeader* p
 
     constexpr u32 MaxParams = 4096;
     u32 count = 0;
+    s32 first_error = ORBIS_OK;
     for (const auto* header = paramList; header; header = NextParam(header)) {
         if (++count > MaxParams) {
             return ORBIS_NGS2_ERROR_DETECTED_CIRCULAR_VOICE_CONTROL;
         }
         const auto result = ApplyVoiceParam(voice.entry, *header);
         if (result < 0) {
-            return result;
+            static u32 logged = 0;
+            if (logged < 30) {
+                ++logged;
+                LOG_WARNING(Lib_Ngs2, "Voice param {:#x} on rack {:#x} failed with {:#x}",
+                            header->id, static_cast<u32>(voice.entry.rack->config.id),
+                            static_cast<u32>(result));
+            }
+            // Apply what follows as well, so that one unknown parameter does not drop a Play.
+            if (first_error == ORBIS_OK) {
+                first_error = result;
+            }
         }
     }
 
-    return ORBIS_OK;
+    return first_error;
 }
 
 } // namespace Libraries::Ngs2::Impl

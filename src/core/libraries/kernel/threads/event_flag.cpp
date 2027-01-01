@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #include <condition_variable>
 #include <list>
@@ -131,6 +132,7 @@ public:
         }
 
         AddWaiter(waiter);
+        Core::SetHleWaitDetail("flag '{}' wants {:#x}, has {:#x}", m_name, bits, m_bits);
 
         u32 timeout = 0;
         bool infinite = ptr_micros == nullptr;
@@ -191,6 +193,12 @@ public:
 
         for (auto it : m_waiters) {
             Waiter* waiter = it;
+
+            // A woken thread stays in the list until it runs. Serving it a second time would
+            // replace its result and clear bits nobody gets to see, losing the signal.
+            if (waiter->ready || waiter->canceled || waiter->deleted) {
+                continue;
+            }
 
             if (!ConditionMet(*waiter)) {
                 continue;

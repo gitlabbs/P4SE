@@ -6,6 +6,8 @@
 
 #include <atomic>
 #include <string_view>
+#include <utility>
+#include <fmt/format.h>
 #include <type_traits>
 
 #include "common/scope_exit.h"
@@ -37,11 +39,23 @@ struct HleThreadState {
     std::atomic<VAddr> caller{};
     std::atomic<u64> calls{};
     std::atomic<bool> inside{};
+    /// What a blocked call is waiting for. Only for the watchdog, so a torn read is harmless.
+    char detail[96]{};
 };
 
 /// Adds the calling thread to the watchdog and starts the watchdog on first use.
 HleThreadState* RegisterHleThread();
 inline thread_local HleThreadState* g_hle_thread{};
+
+/// Notes what the calling thread is about to block on.
+template <typename... Args>
+void SetHleWaitDetail(fmt::format_string<Args...> format, Args&&... args) {
+    if (HleThreadState* const state = g_hle_thread) {
+        const auto end = fmt::format_to_n(state->detail, sizeof(state->detail) - 1, format,
+                                          std::forward<Args>(args)...);
+        *end.out = '\0';
+    }
+}
 
 /// Frames the video output has flipped so far.
 inline std::atomic<u64> g_flip_count{};
@@ -64,6 +78,7 @@ struct HostCallWrapperImpl<func, posix_to_orbis> {
         state->function.store(__PRETTY_FUNCTION__, std::memory_order_relaxed);
         state->caller.store(g_guest_caller_address, std::memory_order_relaxed);
         state->calls.fetch_add(1, std::memory_order_relaxed);
+        state->detail[0] = '\0';
         state->inside.store(true, std::memory_order_relaxed);
         SCOPE_EXIT {
             state->inside.store(false, std::memory_order_relaxed);

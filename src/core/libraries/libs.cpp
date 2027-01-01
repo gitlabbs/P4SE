@@ -360,11 +360,12 @@ void WatchdogLoop(HleThreads* threads) {
                     PeriodSeconds * StallPeriods, flips);
         for (const auto& entry : threads->entries) {
             const u64 calls = entry->state.calls.load(std::memory_order_relaxed);
-            LOG_WARNING(Core, "  [{}] {} {} from {:#x}, {} calls since last report", entry->name,
+            const std::string detail{entry->state.detail};
+            LOG_WARNING(Core, "  [{}] {} {} from {:#x}, {} calls since last report {}", entry->name,
                         entry->state.inside.load(std::memory_order_relaxed) ? "inside" : "after",
                         HleName(entry->state.function.load(std::memory_order_relaxed)),
                         entry->state.caller.load(std::memory_order_relaxed),
-                        calls - entry->reported_calls);
+                        calls - entry->reported_calls, detail);
             entry->reported_calls = calls;
         }
     }

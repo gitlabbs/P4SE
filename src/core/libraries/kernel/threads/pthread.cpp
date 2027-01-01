@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #include "common/arch.h"
 #include "common/assert.h"
@@ -155,6 +156,7 @@ static int JoinThread(PthreadT pthread, void** thread_return, const OrbisKernelT
     }
     /* Set the running thread to be the joiner: */
     pthread->joiner = curthread;
+    Core::SetHleWaitDetail("joining thread '{}'", pthread->GetName());
     {
         std::scoped_lock lock{curthread->GetLock()};
         curthread->GetHostContext()->join_target = pthread;

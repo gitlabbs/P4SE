@@ -14,6 +14,7 @@
 #include <zlib.h>
 
 #include "core/file_format/pkg/pkg_archive.h"
+#include "core/file_format/pkg/pkg_entry_names.h"
 #include "core/file_format/pkg/pkg_keys.h"
 
 namespace Core::Pkg {
@@ -460,14 +461,22 @@ void PkgArchive::AddEntryFiles() {
         }
     }
     for (std::size_t i = 0; i < entries.size(); ++i) {
+        std::string_view path;
         const std::uint32_t at = entries[i].name_offset;
-        if (at == 0 || at >= names.size()) {
+        if (at != 0 && at < names.size()) {
+            path = {names.data() + at,
+                    static_cast<std::size_t>(std::find(names.begin() + at, names.end(), '\0') -
+                                             (names.begin() + at))};
+        } else {
+            const auto it = std::ranges::find(EntryNames, entries[i].id,
+                                              &std::pair<std::uint32_t, std::string_view>::first);
+            if (it != EntryNames.end()) {
+                path = it->second;
+            }
+        }
+        if (path.empty()) {
             continue;
         }
-        std::string_view path{names.data() + at,
-                              static_cast<std::size_t>(
-                                  std::find(names.begin() + at, names.end(), '\0') -
-                                  (names.begin() + at))};
         std::uint32_t parent = AddNode(0, Node{.name = "sce_sys", .is_directory = true});
         for (auto slash = path.find('/'); slash != std::string_view::npos; slash = path.find('/')) {
             parent = AddNode(parent, Node{.name = std::string(path.substr(0, slash)),

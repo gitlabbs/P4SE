@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
-#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include "common/arch.h"
 #include "common/assert.h"
 #include "common/decoder.h"
@@ -27,6 +28,42 @@ static constexpr DWORD MS_VC_EXCEPTION = 0x406D1388;
 namespace Core {
 
 #if defined(_WIN32)
+
+// What is needed to find the cause of a crash from the log alone.
+static void LogCrashDetails(const EXCEPTION_POINTERS* pExp) {
+    const auto* record = pExp->ExceptionRecord;
+    if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2) {
+        const auto kind = record->ExceptionInformation[0];
+        LOG_CRITICAL(Debug, "Invalid {} of address {:#x}",
+                     kind == 0 ? "read" : (kind == 1 ? "write" : "execution"),
+                     record->ExceptionInformation[1]);
+    }
+#ifdef ARCH_X86_64
+    const auto* c = pExp->ContextRecord;
+    LOG_CRITICAL(Debug, "rax={:#x} rbx={:#x} rcx={:#x} rdx={:#x}", c->Rax, c->Rbx, c->Rcx, c->Rdx);
+    LOG_CRITICAL(Debug, "rsi={:#x} rdi={:#x} rbp={:#x} rsp={:#x}", c->Rsi, c->Rdi, c->Rbp, c->Rsp);
+    LOG_CRITICAL(Debug, "r8={:#x} r9={:#x} r10={:#x} r11={:#x}", c->R8, c->R9, c->R10, c->R11);
+    LOG_CRITICAL(Debug, "r12={:#x} r13={:#x} r14={:#x} r15={:#x}", c->R12, c->R13, c->R14, c->R15);
+
+    // ReadProcessMemory fails instead of faulting on unreadable memory.
+    const auto read = [](std::uintptr_t from, void* to, SIZE_T size) {
+        return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(from), to, size,
+                                 nullptr) != 0;
+    };
+    u8 code[16]{};
+    if (read(c->Rip, code, sizeof(code))) {
+        LOG_CRITICAL(Debug, "code: {:02x}", fmt::join(code, " "));
+    }
+    for (u32 line = 0; line < 16; ++line) {
+        u64 stack[4]{};
+        if (!read(c->Rsp + line * sizeof(stack), stack, sizeof(stack))) {
+            break;
+        }
+        LOG_CRITICAL(Debug, "stack+{:#05x}: {:#x} {:#x} {:#x} {:#x}", line * sizeof(stack),
+                     stack[0], stack[1], stack[2], stack[3]);
+    }
+#endif
+}
 
 static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
     using namespace Libraries::Kernel;
@@ -143,6 +180,7 @@ static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
         use_static_windows_guest_red_zone_protection ? static_protection_exception : true;
     if (report_unhandled) {
         LOG_CRITICAL(Debug, "Unhandled Exception code {:#x} at {}", code, address);
+        LogCrashDetails(pExp);
         Common::Singleton<Core::Emulator>::Instance()->Shutdown();
     }
 

@@ -162,6 +162,11 @@ int main(int argc, char* argv[]) {
         bigPicture = true;
     }
 
+    // A relaunch (library -> game) continues the same session.
+    if (!append_log) {
+        Common::RotateLogs();
+    }
+
     // Initialize main log with default config
     Common::Log::Setup("shadps4.log");
 

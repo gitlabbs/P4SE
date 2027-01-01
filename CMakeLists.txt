@@ -792,6 +792,8 @@ set(VR_LIBS  src/core/libraries/hmd/hmd.cpp
 )
 
 set(MISC_LIBS  src/core/libraries/screenshot/screenshot.cpp
+               src/core/libraries/ult/ult.cpp
+               src/core/libraries/ult/ult.h
                src/core/libraries/screenshot/screenshot.h
                src/core/libraries/move/move.cpp
                src/core/libraries/move/move.h

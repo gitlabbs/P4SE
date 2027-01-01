@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #include "common/arch.h"
 #include "common/elf_info.h"
@@ -78,6 +79,7 @@
 #include "core/libraries/save_data/dialog/savedatadialog.h"
 #include "core/libraries/save_data/savedata.h"
 #include "core/libraries/screenshot/screenshot.h"
+#include "core/libraries/ult/ult.h"
 #include "core/libraries/share_play/shareplay.h"
 #include "core/libraries/signin_dialog/signindialog.h"
 #include "core/libraries/sysmodule/sysmodule.h"
@@ -205,7 +207,7 @@ static constexpr HleSysModule HLE_LIBRARIES[] = {
 
 static constexpr HleSysModule ALLOWED_LLE_MODULES[] = {
     {"libSceNgs2.sprx", &Libraries::Ngs2::RegisterLib},
-    {"libSceUlt.sprx", nullptr},
+    {"libSceUlt.sprx", &Libraries::Ult::RegisterLib},
     {"libSceAvPlayer.sprx", &Libraries::AvPlayer::RegisterLib},
     {"libSceAvPlayerStreaming.sprx", nullptr},
     {"libSceRtc.sprx", &Libraries::Rtc::RegisterLib},

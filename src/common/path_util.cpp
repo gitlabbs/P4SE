@@ -86,12 +86,51 @@ static std::optional<std::filesystem::path> GetBundleParentDirectory() {
 }
 #endif
 
+#ifdef _WIN32
+// Everything lives in "user" next to p4se.exe, so one folder holds the whole emulator and a new
+// build can be unpacked over the old one. AppData is only used if that folder cannot be written.
+static std::filesystem::path WindowsUserDir() {
+    std::wstring module(32768, L'\0');
+    const DWORD length =
+        GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
+    module.resize(length);
+    const auto portable = std::filesystem::path(module).parent_path() / PORTABLE_DIR;
+
+    wchar_t appdata[MAX_PATH] = {0};
+    SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appdata);
+    const auto old_dir = std::filesystem::path(appdata) / "P4SE";
+
+    std::error_code ec;
+    if (std::filesystem::exists(portable, ec)) {
+        return portable;
+    }
+    // Bring over what earlier builds kept in AppData.
+    if (std::filesystem::exists(old_dir, ec)) {
+        std::filesystem::rename(old_dir, portable, ec);
+        if (!ec) {
+            return portable;
+        }
+        std::filesystem::copy(old_dir, portable, std::filesystem::copy_options::recursive, ec);
+        if (!ec) {
+            return portable;
+        }
+        std::error_code cleanup;
+        std::filesystem::remove_all(portable, cleanup);
+        return old_dir;
+    }
+    std::filesystem::create_directories(portable, ec);
+    return ec ? old_dir : portable;
+}
+#endif
+
 static auto UserPaths = [] {
+#ifdef _WIN32
+    const auto user_dir = WindowsUserDir();
+#else
     // Try the portable user directory first.
     auto user_dir = std::filesystem::current_path() / PORTABLE_DIR;
     if (!std::filesystem::exists(user_dir)) {
         // If it doesn't exist, use the standard path for the platform instead.
-        // NOTE: On Windows we currently just create the portable directory instead.
 #ifdef __APPLE__
         user_dir =
             std::filesystem::path(getenv("HOME")) / "Library" / "Application Support" / "P4SE";
@@ -102,12 +141,9 @@ static auto UserPaths = [] {
         } else {
             user_dir = std::filesystem::path(getenv("HOME")) / ".local" / "share" / "P4SE";
         }
-#elif _WIN32
-        TCHAR appdata[MAX_PATH] = {0};
-        SHGetFolderPath(NULL, CSIDL_APPDATA, NULL, 0, appdata);
-        user_dir = std::filesystem::path(appdata) / "P4SE";
 #endif
     }
+#endif
 
     std::unordered_map<PathType, fs::path> paths;
 

@@ -107,7 +107,22 @@ std::shared_ptr<PkgArchive> PkgArchive::Open(const std::filesystem::path& path,
     return archive;
 }
 
-bool PkgArchive::Load(const std::filesystem::path& path, std::string& error) {
+std::optional<std::vector<std::uint8_t>> PkgArchive::ReadPlainEntry(
+    const std::filesystem::path& path, std::uint32_t id) {
+    PkgArchive archive;
+    std::string error;
+    if (!archive.OpenFile(path, error) || !archive.ReadEntries(error, false)) {
+        return std::nullopt;
+    }
+    for (const Entry& e : archive.entries) {
+        if (e.id == id && (e.flags1 & 0x80000000u) == 0) {
+            return archive.ReadEntry(e);
+        }
+    }
+    return std::nullopt;
+}
+
+bool PkgArchive::OpenFile(const std::filesystem::path& path, std::string& error) {
     file.open(path, std::ios::binary);
     std::error_code ec;
     file_size = std::filesystem::file_size(path, ec);
@@ -115,8 +130,15 @@ bool PkgArchive::Load(const std::filesystem::path& path, std::string& error) {
         error = "cannot open the file";
         return false;
     }
+    return true;
+}
+
+bool PkgArchive::Load(const std::filesystem::path& path, std::string& error) {
+    if (!OpenFile(path, error)) {
+        return false;
+    }
     nodes.push_back(Node{.is_directory = true});
-    if (!ReadEntries(error)) {
+    if (!ReadEntries(error, true)) {
         return false;
     }
     if (image_size != 0 && (!OpenImage(error) || !ReadTree(error))) {
@@ -136,7 +158,7 @@ bool PkgArchive::ReadRaw(std::uint64_t offset, void* dst, std::uint64_t size) {
     return file.gcount() == static_cast<std::streamsize>(size);
 }
 
-bool PkgArchive::ReadEntries(std::string& error) {
+bool PkgArchive::ReadEntries(std::string& error, bool with_keys) {
     std::array<std::uint8_t, 0x420> header;
     if (!ReadRaw(0, header.data(), header.size()) || Be32(header.data()) != PkgMagic) {
         error = "not a PKG file";
@@ -163,6 +185,10 @@ bool PkgArchive::ReadEntries(std::string& error) {
         e.flags2 = Be32(&e.raw[12]);
         e.offset = Be32(&e.raw[16]);
         e.size = Be32(&e.raw[20]);
+    }
+
+    if (!with_keys) {
+        return true;
     }
 
     for (const Entry& e : entries) {
@@ -252,9 +278,16 @@ bool PkgArchive::ReadDecrypted(std::uint64_t offset, std::uint8_t* dst, std::uin
         return false;
     }
 
-    AES_KEY tweak_aes, data_aes;
-    AES_set_encrypt_key(tweak_key.data(), 128, &tweak_aes);
-    AES_set_decrypt_key(data_key.data(), 128, &data_aes);
+    std::array<std::uint8_t, 32> xts_key;
+    std::copy(data_key.begin(), data_key.end(), xts_key.begin());
+    std::copy(tweak_key.begin(), tweak_key.end(), xts_key.begin() + 16);
+    const std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> ctx{EVP_CIPHER_CTX_new(),
+                                                                              &EVP_CIPHER_CTX_free};
+    if (!ctx || EVP_DecryptInit_ex(ctx.get(), EVP_aes_128_xts(), nullptr, xts_key.data(),
+                                   nullptr) != 1) {
+        return false;
+    }
+    std::array<std::uint8_t, SectorSize> plain;
     for (std::uint64_t sector = first; sector <= last; ++sector) {
         if (sector < FirstEncryptedSector) {
             continue;
@@ -262,27 +295,13 @@ bool PkgArchive::ReadDecrypted(std::uint64_t offset, std::uint8_t* dst, std::uin
         std::uint8_t* p = data.data() + (sector - first) * SectorSize;
         std::array<std::uint8_t, 16> tweak{};
         std::memcpy(tweak.data(), &sector, sizeof(sector));
-        AES_encrypt(tweak.data(), tweak.data(), &tweak_aes);
-        for (std::size_t i = 0; i < SectorSize; i += 16) {
-            std::array<std::uint8_t, 16> block;
-            for (int k = 0; k < 16; ++k) {
-                block[k] = p[i + k] ^ tweak[k];
-            }
-            AES_decrypt(block.data(), block.data(), &data_aes);
-            for (int k = 0; k < 16; ++k) {
-                p[i + k] = block[k] ^ tweak[k];
-            }
-            // Multiply the tweak by x in GF(2^128).
-            std::uint8_t carry = 0;
-            for (auto& byte : tweak) {
-                const std::uint8_t next = byte >> 7;
-                byte = static_cast<std::uint8_t>(byte << 1 | carry);
-                carry = next;
-            }
-            if (carry) {
-                tweak[0] ^= 0x87;
-            }
+        int length = 0;
+        if (EVP_DecryptInit_ex(ctx.get(), nullptr, nullptr, nullptr, tweak.data()) != 1 ||
+            EVP_DecryptUpdate(ctx.get(), plain.data(), &length, p, SectorSize) != 1 ||
+            length != static_cast<int>(SectorSize)) {
+            return false;
         }
+        std::memcpy(p, plain.data(), SectorSize);
     }
     std::memcpy(dst, data.data() + (offset - first * SectorSize), size);
     return true;

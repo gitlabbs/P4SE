@@ -254,7 +254,11 @@ static void AddPkg(std::vector<IconInfo>& icons, const std::filesystem::path& pa
 
     std::optional<std::vector<u8>> cover;
     if (related.patch) {
-        cover = Core::FileSys::PkgBackend(related.patch->path).ReadFile("sce_sys/icon0.png");
+        cover = Core::Pkg::PkgArchive::ReadPlainEntry(related.patch->path,
+                                                      Core::Pkg::PkgArchive::Icon0Id);
+    }
+    if (!cover) {
+        cover = Core::Pkg::PkgArchive::ReadPlainEntry(path, Core::Pkg::PkgArchive::Icon0Id);
     }
     if (!cover) {
         cover = Core::FileSys::PkgBackend(path).ReadFile("sce_sys/icon0.png");

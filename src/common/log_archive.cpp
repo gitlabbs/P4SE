@@ -5,6 +5,7 @@
 #include <ctime>
 #include <fstream>
 #include <string>
+#include <vector>
 #include <fmt/chrono.h>
 #include <fmt/format.h>
 #include <hwinfo/hwinfo.h>
@@ -87,8 +88,9 @@ void AddDirectory(mz_zip_archive& zip, const std::string& prefix, const fs::path
          it.increment(ec)) {
         std::error_code type_error;
         if (it->is_regular_file(type_error)) {
-            const auto relative = it->path().lexically_relative(directory);
-            AddFile(zip, prefix + FS::PathToUTF8String(relative), it->path());
+            auto name = FS::PathToUTF8String(it->path().lexically_relative(directory));
+            ReplaceAll(name, "\\", "/"); // Zip names always use forward slashes.
+            AddFile(zip, prefix + name, it->path());
         }
     }
 }
@@ -108,6 +110,32 @@ std::string SystemInfo() {
 }
 
 } // namespace
+
+void RotateLogs() {
+    const auto logs = FS::GetUserPath(FS::PathType::LogDir);
+    std::error_code ec;
+    // Only a game run writes the sections, so opening the library alone rotates nothing.
+    const auto size = fs::file_size(logs / "sections" / "core.log", ec);
+    if (ec || size == 0) {
+        return;
+    }
+    const auto previous_1 = logs / "previous_1";
+    const auto previous_2 = logs / "previous_2";
+    fs::remove_all(previous_2, ec);
+    fs::rename(previous_1, previous_2, ec);
+    fs::create_directories(previous_1, ec);
+
+    std::vector<fs::path> current;
+    for (fs::directory_iterator it(logs, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto name = it->path().filename();
+        if (name != "previous_1" && name != "previous_2") {
+            current.push_back(it->path());
+        }
+    }
+    for (const auto& path : current) {
+        fs::rename(path, previous_1 / path.filename(), ec);
+    }
+}
 
 std::optional<std::filesystem::path> SaveLogArchive() {
     Log::Flush();

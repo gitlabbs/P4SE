@@ -279,8 +279,11 @@ std::optional<std::vector<u8>> PkgBackend::ReadFile(std::string_view rel_path) c
 }
 
 std::optional<PkgInfo> ReadPkgInfo(const std::filesystem::path& path) {
-    const PkgBackend backend(path);
-    const auto data = backend.ReadFile("sce_sys/param.sfo");
+    // The library looks at every package in the folder, so avoid opening the file system.
+    auto data = Pkg::PkgArchive::ReadPlainEntry(path, Pkg::PkgArchive::ParamSfoId);
+    if (!data) {
+        data = PkgBackend(path).ReadFile("sce_sys/param.sfo");
+    }
     PSF psf;
     if (!data || !psf.Open(*data)) {
         return std::nullopt;

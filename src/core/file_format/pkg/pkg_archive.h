@@ -40,6 +40,14 @@ public:
     /// Returns nullptr and fills error if the file cannot be opened.
     static std::shared_ptr<PkgArchive> Open(const std::filesystem::path& path, std::string& error);
 
+    /// Reads one unencrypted entry (param.sfo, icon0.png) without opening the file system,
+    /// which is much faster than Open. Returns nothing if the entry is absent or encrypted.
+    static std::optional<std::vector<std::uint8_t>> ReadPlainEntry(
+        const std::filesystem::path& path, std::uint32_t id);
+
+    static constexpr std::uint32_t ParamSfoId = 0x1000;
+    static constexpr std::uint32_t Icon0Id = 0x1200;
+
     std::uint32_t Find(std::string_view path) const;
     const Node& GetNode(std::uint32_t index) const {
         return nodes[index];
@@ -56,7 +64,8 @@ private:
 
     PkgArchive() = default;
     bool Load(const std::filesystem::path& path, std::string& error);
-    bool ReadEntries(std::string& error);
+    bool OpenFile(const std::filesystem::path& path, std::string& error);
+    bool ReadEntries(std::string& error, bool with_keys);
     bool OpenImage(std::string& error);
     bool ReadTree(std::string& error);
     void AddEntryFiles();

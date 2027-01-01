@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #pragma once
 
@@ -90,6 +91,7 @@ enum class Class {
     Lib_Remoteplay,           ///< The LibSceRemotePlay implementation
     Lib_SharePlay,            ///< The LibSceSharePlay implemenation
     Lib_Fiber,                ///< The LibSceFiber implementation.
+    Lib_Ult,                  ///< The LibSceUlt implementation.
     Lib_Vdec2,                ///< The LibSceVideodec2 implementation.
     Lib_Vdecsw,               ///< The LibSceVdecsw implementation.
     Lib_Videodec,             ///< The LibSceVideodec implementation.

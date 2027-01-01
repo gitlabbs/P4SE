@@ -14,4 +14,8 @@ inline constexpr char P4SE_VERSION[] = "0.1.0";
 /// Returns the archive path, or nothing if it could not be written.
 std::optional<std::filesystem::path> SaveLogArchive();
 
+/// Called when a new session starts: keeps the logs of the last three game runs
+/// (the current one plus log/previous_1 and log/previous_2).
+void RotateLogs();
+
 } // namespace Common

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #include "common/logging/classes.h"
 
@@ -163,6 +164,8 @@ std::string_view NameOf(Class log_class) {
         return "Lib.SharePlay";
     case Class::Lib_Fiber:
         return "Lib.Fiber";
+    case Class::Lib_Ult:
+        return "Lib.Ult";
     case Class::Lib_Vdec2:
         return "Lib.Vdec2";
     case Class::Lib_Vdecsw:

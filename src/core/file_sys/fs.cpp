@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #include <algorithm>
 #include <array>
@@ -8,6 +9,7 @@
 #include "common/logging/log.h"
 #include "common/string_util.h"
 #include "core/file_sys/backends/host_fs.h"
+#include "core/file_sys/backends/pkg_fs.h"
 #include "core/file_sys/backends/zarchive_fs.h"
 #include "core/file_sys/devices/logger.h"
 #include "core/file_sys/devices/nop_device.h"
@@ -50,7 +52,7 @@ std::string RemoveTrailingSlashes(const std::string& path) {
 
 std::filesystem::path OverlayPath(const std::filesystem::path& base, std::string_view suffix) {
     std::filesystem::path result = base;
-    if (result.extension() == ".zar") {
+    if (Core::FileSys::HasArchiveExtension(result)) {
         result.replace_extension();
     }
     result += std::string{suffix};
@@ -59,7 +61,7 @@ std::filesystem::path OverlayPath(const std::filesystem::path& base, std::string
 
 std::optional<std::filesystem::path> BaseGameFromOverlay(const std::filesystem::path& path) {
     std::filesystem::path stem_path = path;
-    if (stem_path.extension() == ".zar") {
+    if (Core::FileSys::HasArchiveExtension(stem_path)) {
         stem_path.replace_extension();
     }
     const std::string name = stem_path.filename().string();
@@ -76,7 +78,7 @@ std::optional<std::filesystem::path> ResolveGameRoot(const std::filesystem::path
     if (std::filesystem::is_directory(root)) {
         return root;
     }
-    if (root.extension() == ".zar" && std::filesystem::is_regular_file(root)) {
+    if (IsArchiveFile(root)) {
         return root;
     }
     std::filesystem::path with_ext = root;
@@ -92,21 +94,13 @@ std::shared_ptr<IBackend> MntPoints::CreateBackend(const std::filesystem::path& 
     if (std::filesystem::is_directory(host_path)) {
         return std::make_shared<HostFsBackend>(host_path, read_only);
     }
-    const auto try_zar = [](const std::filesystem::path& zar) -> std::shared_ptr<IBackend> {
-        if (std::filesystem::is_regular_file(zar) && zar.extension() == ".zar") {
-            auto backend = std::make_shared<ZArchiveBackend>(zar);
-            if (backend->IsOpen()) {
-                return backend;
-            }
-        }
-        return nullptr;
-    };
-    if (auto b = try_zar(host_path)) {
-        return b;
+    if (IsArchiveFile(host_path)) {
+        return OpenArchiveBackend(host_path);
     }
     std::filesystem::path with_ext = host_path;
     with_ext += ".zar";
-    return try_zar(with_ext);
+    return IsArchiveFile(with_ext) ? std::shared_ptr<IBackend>{OpenArchiveBackend(with_ext)}
+                                   : nullptr;
 }
 
 void MntPoints::Mount(const std::filesystem::path& host_folder, const std::string& guest_folder,
@@ -142,7 +136,17 @@ void MntPoints::Mount(const std::filesystem::path& host_folder, const std::strin
             stack.push_back(std::move(mods));
         }
         if (!ignore_game_patches) {
-            auto patch = probe_overlay(host_folder, "-UPDATE");
+            std::shared_ptr<IBackend> patch;
+            if (host_folder.extension() == ".pkg" || host_folder.extension() == ".PKG") {
+                if (const auto related = FindRelatedPkgs(host_folder); related.patch) {
+                    LOG_INFO(Kernel_Fs, "Using update {} ({})", related.patch->path.string(),
+                             related.patch->app_ver);
+                    patch = CreateBackend(related.patch->path, /*ro=*/true);
+                }
+            }
+            if (!patch) {
+                patch = probe_overlay(host_folder, "-UPDATE");
+            }
             if (!patch) {
                 patch = probe_overlay(host_folder, "-patch");
             }

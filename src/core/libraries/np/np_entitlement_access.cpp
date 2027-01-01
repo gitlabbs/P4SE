@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #include <algorithm>
 #include <array>
@@ -20,6 +21,7 @@
 #include "common/logging/log.h"
 #include "common/path_util.h"
 #include "common/singleton.h"
+#include "core/file_sys/backends/pkg_fs.h"
 #include "core/emulator_settings.h"
 #include "core/file_format/psf.h"
 #include "core/file_format/rif.h"
@@ -133,11 +135,9 @@ static void LoadAddcontEntitlements() {
         }
 
         std::error_code ec;
-        if (!addon_path.empty() && std::filesystem::exists(addon_path, ec)) {
-            for (const auto& entry : std::filesystem::directory_iterator(addon_path, ec)) {
-                if (!entry.is_directory() && entry.path().extension() != ".zar") {
-                    continue;
-                }
+        if (!addon_path.empty()) {
+            for (const auto& candidate : Core::FileSys::AddonCandidates(addon_path)) {
+                const std::filesystem::directory_entry entry{candidate};
 
                 auto fs = mnt->CreateBackend(entry.path(), true);
                 if (!fs) {

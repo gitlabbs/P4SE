@@ -1026,6 +1026,11 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/file_sys/ifile.h
          src/core/file_sys/backends/host_fs.cpp
          src/core/file_sys/backends/host_fs.h
+         src/core/file_format/pkg/pkg_archive.cpp
+         src/core/file_format/pkg/pkg_archive.h
+         src/core/file_format/pkg/pkg_keys.h
+         src/core/file_sys/backends/pkg_fs.cpp
+         src/core/file_sys/backends/pkg_fs.h
          src/core/file_sys/backends/zarchive_fs.cpp
          src/core/file_sys/backends/zarchive_fs.h
          src/core/ipc/ipc.cpp

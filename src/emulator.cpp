@@ -367,7 +367,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         for (const auto& comp : file) {
             if (!found) {
                 accum /= comp;
-                if (comp.extension() == ".zar") {
+                if (Core::FileSys::HasArchiveExtension(comp)) {
                     found = true;
                     archive_path = accum;
                 }
@@ -848,7 +848,7 @@ void Emulator::Restart(std::filesystem::path eboot_path,
     auto& game_info = Common::ElfInfo::Instance();
     const auto& game_folder = game_info.GetGameFolder();
     const bool from_archive =
-        std::filesystem::is_regular_file(game_folder) && game_folder.extension() == ".zar";
+        std::filesystem::is_regular_file(game_folder) && Core::FileSys::HasArchiveExtension(game_folder);
 
     args.push_back("--log-append");
 

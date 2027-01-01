@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #pragma once
 
@@ -214,17 +215,23 @@ public:
 // Equal identities get the same guest inode for the lifetime of the process.
 [[nodiscard]] std::optional<u32> GetGuestInode(const FileIdentity& identity);
 
-// True if path is a regular file with a ".zar" extension
-[[nodiscard]] bool IsZArchiveFile(const std::filesystem::path& path);
+// True for the extensions of games kept in one file: ".zar" and ".pkg"
+[[nodiscard]] bool HasArchiveExtension(const std::filesystem::path& path);
+
+// True if path is a regular file with such an extension
+[[nodiscard]] bool IsArchiveFile(const std::filesystem::path& path);
 
 // Strips a trailing ".zar" extension so overlay suffixes ("-UPDATE", "-patch")
 // can be appended to the game's stem regardless of the container type.
-[[nodiscard]] std::filesystem::path StripZArchiveExtension(const std::filesystem::path& path);
+[[nodiscard]] std::filesystem::path StripArchiveExtension(const std::filesystem::path& path);
 
 // Resolves a candidate game/overlay root to an existing directory or .zar
 // archive file
 [[nodiscard]] std::optional<std::filesystem::path> ResolveGameRoot(
     const std::filesystem::path& root);
+
+// Opens a ".zar" or ".pkg" file, nullptr if it cannot be read
+[[nodiscard]] std::unique_ptr<IBackend> OpenArchiveBackend(const std::filesystem::path& path);
 
 // Opens the appropriate backend for root
 [[nodiscard]] std::unique_ptr<IBackend> OpenGameBackend(const std::filesystem::path& root);

@@ -243,7 +243,7 @@ int main(int argc, char* argv[]) {
         std::filesystem::path accum;
         for (const auto& comp : p) {
             accum /= comp;
-            if (comp.extension() == ".zar") {
+            if (Core::FileSys::HasArchiveExtension(comp)) {
                 return std::filesystem::is_regular_file(accum);
             }
         }

@@ -1,10 +1,11 @@
 //  SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 //  SPDX-License-Identifier: GPL-2.0-or-later
-// Modified by the P4SE project, 2026-12-31.
+// Modified by the P4SE project, 2027-01-01.
 
 #include <algorithm>
 #include <bit>
 #include <fstream>
+#include <mutex>
 #include <stb_image.h>
 
 #include "common/log_archive.h"
@@ -13,6 +14,7 @@
 #include "core/devtools/layer.h"
 #include "core/emulator_settings.h"
 #include "core/file_format/psf.h"
+#include "core/file_sys/backends/pkg_fs.h"
 #include "core/file_sys/fs.h"
 #include "core/file_sys/ifile.h"
 #include "emulator.h"
@@ -33,6 +35,8 @@ bool showSettings = false;
 
 std::filesystem::path runEbootPath = "";
 std::vector<IconInfo> gameIcons = {};
+std::vector<std::string> scanErrors;
+int selectedGame = 0;
 
 float uiScale = 1.0f;
 SDL_Renderer* renderer;
@@ -45,8 +49,8 @@ std::filesystem::path UpdateChecker(const std::string sceItem, std::filesystem::
     std::string fileName;
     std::string item = "sce_sys/" + sceItem;
 
-    if (Core::FileSys::IsZArchiveFile(game_folder)) {
-        fileName = Core::FileSys::StripZArchiveExtension(game_folder).filename().string();
+    if (Core::FileSys::IsArchiveFile(game_folder)) {
+        fileName = Core::FileSys::StripArchiveExtension(game_folder).filename().string();
     } else {
         fileName = game_folder.filename().string();
     }
@@ -70,62 +74,124 @@ std::filesystem::path UpdateChecker(const std::string sceItem, std::filesystem::
     return updatedPath;
 }
 
+// Folder picked in the system dialog, applied on the next frame.
+std::mutex pickedMutex;
+std::string pickedFolder;
+
+void SDLCALL OnFolderPicked(void*, const char* const* list, int) {
+    if (list && list[0]) {
+        std::scoped_lock lock{pickedMutex};
+        pickedFolder = list[0];
+    }
+}
+
+const ImVec4 Accent{0.00f, 0.38f, 0.90f, 1.00f};
+const ImVec4 Muted{0.29f, 0.36f, 0.50f, 1.00f};
+const ImU32 NeonColor = IM_COL32(0, 200, 255, 255);
+
+// The P4SE mark: an open package with a start button inside.
+void DrawLogo(float size) {
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float k = size / 120.0f;
+    const auto at = [&](float x, float y) { return ImVec2(origin.x + x * k, origin.y + y * k); };
+    const ImVec2 outline[] = {at(82, 21), at(60, 8),    at(15, 34), at(15, 86),
+                              at(60, 112), at(105, 86), at(105, 50)};
+    draw->AddPolyline(outline, 7, IM_COL32(0, 200, 255, 60), 0, 18.0f * k);
+    draw->AddPolyline(outline, 7, IM_COL32(0, 144, 255, 255), 0, 9.0f * k);
+    draw->AddTriangleFilled(at(47, 40), at(82, 60), at(47, 80), NeonColor);
+    ImGui::Dummy(ImVec2(size, size));
+}
+
+// Soft glow around the last item.
+void DrawGlow(float rounding) {
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    for (int i = 4; i >= 1; --i) {
+        const float grow = i * 2.0f * uiScale;
+        const ImVec2 min = ImGui::GetItemRectMin();
+        const ImVec2 max = ImGui::GetItemRectMax();
+        draw->AddRect(ImVec2(min.x - grow, min.y - grow), ImVec2(max.x + grow, max.y + grow),
+                      IM_COL32(0, 200, 255, 90 / i), rounding + grow, 0, 2.0f * uiScale);
+    }
+}
+
 void SetGameIcons(std::vector<IconInfo>& gameIcons) {
-    ImGuiStyle& style = ImGui::GetStyle();
+    const float card = gameImageSize * uiScale;
+    const float gap = 20.0f * uiScale;
+    const float frame = ImGui::GetStyle().FramePadding.x * 2.0f;
     const float maxAvailableWidth = ImGui::GetContentRegionAvail().x;
-    const float itemSpacing = style.ItemSpacing.x; // already scaled
-    const float padding = 10.0f * uiScale;
-    float rowContentWidth = gameImageSize * uiScale + itemSpacing;
+    float rowWidth = 0.0f;
 
     for (int i = 0; i < gameIcons.size(); i++) {
+        ImGui::PushID(i);
         ImGui::BeginGroup();
-        std::string ButtonName = "Button" + std::to_string(i);
-        const char* ButtonNameChar = ButtonName.c_str();
-
-        bool buttonFocused = (ImGui::GetID(ButtonNameChar) == ImGui::GetFocusID());
-        if (buttonFocused) {
-            ImGui::PushStyleColor(ImGuiCol_Button,
-                                  ImGui::GetStyle().Colors[ImGuiCol_ButtonHovered]);
+        const ImTextureID id = gameIcons[i].textureId;
+        const bool pressed = id != nullptr
+                                 ? ImGui::ImageButton("cover", id, ImVec2(card, card))
+                                 : ImGui::Button("Нет обложки", ImVec2(card + frame, card + frame));
+        if (i == selectedGame) {
+            DrawGlow(5.0f * uiScale);
         }
-
-        ImTextureID id = gameIcons[i].textureId;
-        if (id != nullptr) {
-            if (ImGui::ImageButton(ButtonNameChar, id,
-                                   ImVec2(gameImageSize * uiScale, gameImageSize * uiScale))) {
-                done = true;
-                Core::FileSys::MntPoints::ignore_game_patches =
-                    ImGui::IsKeyDown(ImGuiKey::ImGuiKey_LeftCtrl);
-                runEbootPath = gameIcons[i].ebootPath;
-            }
+        if (pressed) {
+            selectedGame = i;
         }
-
-        if (buttonFocused) {
-            ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            runEbootPath = gameIcons[i].ebootPath;
+            done = true;
         }
-
-        // Scroll to item only when newly-focused
         if (ImGui::IsItemFocused() && !gameIcons[i].focusState) {
+            selectedGame = i;
             ImGui::SetScrollHereY(0.5f);
         }
-
         if (ImGui::IsWindowFocused()) {
             gameIcons[i].focusState = ImGui::IsItemFocused();
         }
 
-        ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + gameImageSize * uiScale);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + card);
         ImGui::TextWrapped("%s", gameIcons[i].title.c_str());
+        ImGui::TextColored(Muted, "%s", gameIcons[i].serial.c_str());
         ImGui::PopTextWrapPos();
         ImGui::EndGroup();
+        ImGui::PopID();
 
-        // Use same line if content fits horizontally, move to next line if not
-        rowContentWidth += (gameImageSize * uiScale + itemSpacing * 2 + padding);
-        if (rowContentWidth < maxAvailableWidth) {
-            ImGui::SameLine(0.0f, padding);
+        rowWidth += card + frame + gap;
+        if (i + 1 < gameIcons.size() && rowWidth + card + frame < maxAvailableWidth) {
+            ImGui::SameLine(0.0f, gap);
         } else {
-            ImGui::Dummy(ImVec2(0.0f, padding));
-            rowContentWidth = gameImageSize * uiScale + itemSpacing;
+            ImGui::Dummy(ImVec2(0.0f, gap));
+            rowWidth = 0.0f;
         }
     }
+}
+
+void DrawGamePanel() {
+    if (gameIcons.empty()) {
+        ImGui::TextWrapped("Добавьте папку, в которой лежат PKG игры, обновления и DLC.");
+        return;
+    }
+    selectedGame = std::clamp(selectedGame, 0, static_cast<int>(gameIcons.size()) - 1);
+    const IconInfo& game = gameIcons[selectedGame];
+    ImGui::TextWrapped("%s", game.title.c_str());
+    ImGui::Separator();
+    ImGui::TextColored(Muted, "Игра");
+    ImGui::TextWrapped("%s %s", game.isPkg ? "PKG" : "Папка", game.version.c_str());
+    if (game.isPkg) {
+        ImGui::TextColored(Muted, "Обновление");
+        ImGui::TextWrapped("%s", game.updateVersion.empty() ? "не найдено"
+                                                            : game.updateVersion.c_str());
+        ImGui::TextColored(Muted, "DLC");
+        ImGui::Text("%zu", game.addonCount);
+    }
+    ImGui::Dummy(ImVec2(0.0f, 10.0f * uiScale));
+    ImGui::PushStyleColor(ImGuiCol_Button, Accent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.00f, 0.56f, 1.00f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    if (ImGui::Button("ЗАПУСТИТЬ", ImVec2(-1, 60.0f * uiScale))) {
+        runEbootPath = game.ebootPath;
+        done = true;
+    }
+    DrawGlow(5.0f * uiScale);
+    ImGui::PopStyleColor(3);
 }
 
 } // namespace
@@ -162,6 +228,41 @@ SDL_Texture* LoadSdlTextureDataFromFile(std::filesystem::path filePath) {
     std::vector<u8> data =
         std::vector<u8>(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     return LoadSdlTextureData(data);
+}
+
+static void AddPkg(std::vector<IconInfo>& icons, const std::filesystem::path& path) {
+    const auto info = Core::FileSys::ReadPkgInfo(path);
+    if (!info) {
+        scanErrors.push_back(Common::FS::PathToUTF8String(path.filename()));
+        return;
+    }
+    if (!info->category.starts_with("gd")) {
+        return; // Updates and add-ons are listed with their game.
+    }
+    const auto related = Core::FileSys::FindRelatedPkgs(path);
+
+    IconInfo icon{};
+    icon.ebootPath = path;
+    icon.title = info->title;
+    icon.serial = info->title_id;
+    icon.isPkg = true;
+    icon.version = info->app_ver;
+    icon.addonCount = related.addons.size();
+    if (related.patch) {
+        icon.updateVersion = related.patch->app_ver;
+    }
+
+    std::optional<std::vector<u8>> cover;
+    if (related.patch) {
+        cover = Core::FileSys::PkgBackend(related.patch->path).ReadFile("sce_sys/icon0.png");
+    }
+    if (!cover) {
+        cover = Core::FileSys::PkgBackend(path).ReadFile("sce_sys/icon0.png");
+    }
+    if (cover) {
+        icon.textureId = ImTextureID(LoadSdlTextureData(*cover));
+    }
+    icons.push_back(icon);
 }
 
 void scanFolder(std::vector<IconInfo>& icons, std::filesystem::path folderPath, int depth) {
@@ -205,14 +306,24 @@ void scanFolder(std::vector<IconInfo>& icons, std::filesystem::path folderPath, 
             scanFolder(icons, entry.path(), depth + 1);
         }
 
-        std::string pathstring = entry.path().filename().string();
-        if (pathstring.ends_with("-UPDATE") || pathstring.ends_with("-patch") ||
-            (!isEntryDir && !Core::FileSys::IsZArchiveFile(entry))) {
+        auto extension = entry.path().extension().string();
+        std::ranges::transform(extension, extension.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (!isEntryDir && extension == ".pkg") {
+            AddPkg(icons, entry.path());
             it.increment(ec);
             continue;
         }
 
-        if (Core::FileSys::IsZArchiveFile(entry)) {
+        std::string pathstring = entry.path().filename().string();
+        if (pathstring.ends_with("-UPDATE") || pathstring.ends_with("-patch") ||
+            (!isEntryDir && !Core::FileSys::IsArchiveFile(entry))) {
+            it.increment(ec);
+            continue;
+        }
+
+        if (Core::FileSys::IsArchiveFile(entry)) {
             size_t start = pathstring.length() - 3;
             for (size_t i = start; i < pathstring.length(); ++i) {
                 pathstring[i] =
@@ -225,7 +336,7 @@ void scanFolder(std::vector<IconInfo>& icons, std::filesystem::path folderPath, 
             }
         }
 
-        IconInfo icon;
+        IconInfo icon{};
         PSF psf;
         const std::string sfoFileName = "param.sfo";
         std::filesystem::path sfoPath = UpdateChecker(sfoFileName, entry.path());
@@ -243,7 +354,7 @@ void scanFolder(std::vector<IconInfo>& icons, std::filesystem::path folderPath, 
             continue;
         }
 
-        if (Core::FileSys::IsZArchiveFile(entry.path())) {
+        if (Core::FileSys::IsArchiveFile(entry.path())) {
             icon.ebootPath = entry.path();
         } else {
             const auto category = psf.GetString("CATEGORY");
@@ -285,6 +396,7 @@ void scanFolder(std::vector<IconInfo>& icons, std::filesystem::path folderPath, 
 
 void GetGameIconInfo(std::vector<IconInfo>& icons) {
     icons.clear();
+    scanErrors.clear();
 
     for (const auto& installLoc : EmulatorSettings.GetAllGameInstallDirs()) {
         if (installLoc.enabled && std::filesystem::exists(installLoc.path)) {
@@ -411,44 +523,85 @@ void Launch(char* executableName, bool sameProcess) {
             ImGui::SetNextWindowFocus();
         }
 
-        ImGui::BeginChild("ContentRegion", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()),
-                          child_flags, child_window_flags);
-
-        Overlay::TextCentered("P4SE - Библиотека");
-        ImGui::Dummy(ImVec2(0.0f, 10.f * uiScale));
-
-        if (ImGui::IsWindowAppearing()) {
-            ImGui::SetKeyboardFocusHere();
+        {
+            std::string folder;
+            {
+                std::scoped_lock lock{pickedMutex};
+                folder.swap(pickedFolder);
+            }
+            if (!folder.empty()) {
+                EmulatorSettings.AddGameInstallDir(
+                    std::filesystem::path{std::u8string{folder.begin(), folder.end()}});
+                EmulatorSettings.Save();
+                GetGameIconInfo(gameIcons);
+            }
         }
 
-        SetGameIcons(gameIcons);
-        ImGui::EndChild();
-        ImGui::Separator();
+        const float sideWidth = 230.0f * uiScale;
+        const float panelWidth = 300.0f * uiScale;
+        bool openLog = false;
+        bool openExit = false;
 
-        ImGui::SetNextItemWidth(300.0f * uiScale);
-
+        // Left: logo and menu.
+        ImGui::BeginChild("Menu", ImVec2(sideWidth, 0), child_flags, child_window_flags);
+        DrawLogo(56.0f * uiScale);
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("P4SE");
+        ImGui::Dummy(ImVec2(0.0f, 10.f * uiScale));
+        ImGui::Button("Библиотека", ImVec2(-1, 0));
+        DrawGlow(5.0f * uiScale);
+        if (ImGui::Button("Настройки", ImVec2(-1, 0))) {
+            EmulatorSettings.SetBigPictureScale(static_cast<int>(uiScale * 1000));
+            EmulatorSettings.Save();
+            settingsWindow.Prepare();
+            showSettings = true;
+        }
+        openLog = ImGui::Button("Сохранить лог", ImVec2(-1, 0));
+        openExit = ImGui::Button("Выход", ImVec2(-1, 0));
+        ImGui::Dummy(ImVec2(0.0f, 20.f * uiScale));
+        ImGui::TextColored(Muted, "Масштаб");
+        ImGui::SetNextItemWidth(-1);
         if (ImGui::IsWindowAppearing()) {
             sliderScale = uiScale;
         }
-        ImGui::SliderFloat("UI Scale", &sliderScale, 0.25f, 3.0f);
-
+        ImGui::SliderFloat("##scale", &sliderScale, 0.25f, 3.0f);
         // Only update when user is not interacting with slider
         if (ImGui::IsItemDeactivatedAfterEdit()) {
             uiScale = sliderScale;
         }
-
+        ImGui::EndChild();
         ImGui::SameLine();
 
-        // Align buttons right
-        float buttonsWidth = ImGui::CalcTextSize("Сохранить лог").x +
-                             ImGui::GetStyle().FramePadding.x * 2.0f +
-                             ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize("Settings").x + ImGui::CalcTextSize("Exit").x +
-                             ImGui::GetStyle().FramePadding.x * 4.0f +
-                             ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - buttonsWidth);
+        // Middle: the games.
+        ImGui::BeginChild("ContentRegion", ImVec2(-panelWidth, 0), child_flags,
+                          child_window_flags);
+        ImGui::TextUnformatted("Библиотека");
+        if (ImGui::Button("Добавить папку с PKG")) {
+            SDL_ShowOpenFolderDialog(OnFolderPicked, nullptr, window, nullptr, false);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Обновить")) {
+            GetGameIconInfo(gameIcons);
+        }
+        ImGui::Dummy(ImVec2(0.0f, 10.f * uiScale));
+        if (ImGui::IsWindowAppearing()) {
+            ImGui::SetKeyboardFocusHere();
+        }
+        SetGameIcons(gameIcons);
+        for (const auto& name : scanErrors) {
+            ImGui::TextWrapped("Не удалось открыть: %s (причина в логе)", name.c_str());
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+
+        // Right: the selected game.
+        ImGui::BeginChild("GamePanel", ImVec2(0, 0), child_flags, child_window_flags);
+        DrawGamePanel();
+        ImGui::EndChild();
 
         static std::string logMessage;
-        if (ImGui::Button("Сохранить лог")) {
+        if (openLog) {
             const auto archive = Common::SaveLogArchive();
             logMessage = archive ? "Лог сохранён:\n" + Common::FS::PathToUTF8String(*archive)
                                  : std::string{"Не удалось сохранить лог."};
@@ -462,25 +615,14 @@ void Launch(char* executableName, bool sameProcess) {
             ImGui::EndPopup();
         }
 
-        ImGui::SameLine();
-
-        if (ImGui::Button("Settings")) {
-            EmulatorSettings.SetBigPictureScale(static_cast<int>(uiScale * 1000));
-            EmulatorSettings.Save();
-            settingsWindow.Prepare();
-            showSettings = true;
-        }
-
-        ImGui::SameLine();
-
-        if (ImGui::Button("Exit")) {
+        if (openExit) {
             ImGui::OpenPopup("Confirm Exit");
         }
 
         ImVec2 center = ImGui::GetMainViewport()->GetCenter();
         ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         if (ImGui::BeginPopupModal("Confirm Exit", NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::Text("This will exit P4SE!\nAre you sure?");
+            ImGui::Text("Выйти из P4SE?");
             ImGui::Separator();
 
             if (ImGui::Button("OK", ImVec2(120 * uiScale, 0))) {
@@ -489,7 +631,7 @@ void Launch(char* executableName, bool sameProcess) {
             }
             ImGui::SameLine();
 
-            if (ImGui::Button("Cancel", ImVec2(120 * uiScale, 0))) {
+            if (ImGui::Button("Отмена", ImVec2(120 * uiScale, 0))) {
                 ImGui::CloseCurrentPopup();
             }
 

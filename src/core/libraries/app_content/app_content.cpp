@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +18,7 @@
 #include "common/logging/log.h"
 #include "common/path_util.h"
 #include "common/singleton.h"
+#include "core/file_sys/backends/pkg_fs.h"
 #include "core/emulator_settings.h"
 #include "core/file_format/psf.h"
 #include "core/file_format/rif.h"
@@ -103,10 +105,8 @@ int PS4_SYSV_ABI sceAppContentAddcontMount(u32 service_label,
 
     // Find which directory corresponds to this entitlement
     for (const auto& addon_path : addon_paths) {
-        for (const auto& entry : std::filesystem::directory_iterator(addon_path)) {
-            if (!entry.is_directory() && entry.path().extension() != ".zar") {
-                continue;
-            }
+        for (const auto& candidate : Core::FileSys::AddonCandidates(addon_path)) {
+                const std::filesystem::directory_entry entry{candidate};
 
             // Create a temporary filesystem backend to view the param.sfo
             std::shared_ptr<Core::FileSys::IBackend> fs = mnt->CreateBackend(entry.path(), true);
@@ -382,15 +382,10 @@ static bool CanAddEntitlement(u32 service_label, std::string_view entitlement_id
 }
 
 static void LoadAddonFolder(const std::filesystem::path& addon_path, u32 service_label) {
-    if (!std::filesystem::exists(addon_path)) {
-        return;
-    }
     auto* mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
 
-    for (const auto& entry : std::filesystem::directory_iterator(addon_path)) {
-        if (!entry.is_directory() && entry.path().extension() != ".zar") {
-            continue;
-        }
+    for (const auto& candidate : Core::FileSys::AddonCandidates(addon_path)) {
+                const std::filesystem::directory_entry entry{candidate};
 
         // Create a temporary filesystem backend to view the param.sfo
         std::shared_ptr<Core::FileSys::IBackend> fs = mnt->CreateBackend(entry.path(), true);
@@ -548,7 +543,7 @@ int PS4_SYSV_ABI sceAppContentInitialize(const OrbisAppContentInitParam* initPar
         } else if (srv.service_id.length() >= 16) {
             path = addons_dir / srv.service_id.substr(7, 9);
         }
-        if (!path.empty() && std::filesystem::exists(path)) {
+        if (!path.empty()) {
             if (std::ranges::find(addon_paths, path) == addon_paths.end()) {
                 addon_paths.push_back(path);
             }

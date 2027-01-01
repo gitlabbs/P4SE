@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #pragma once
 
@@ -18,6 +19,10 @@ struct IconInfo {
     std::string title;
     std::string serial;
     bool focusState;
+    bool isPkg{false};
+    std::string version;
+    std::string updateVersion; ///< Empty if no update package was found.
+    size_t addonCount{0};
 };
 
 void Launch(char* executableName, bool sameProcess);

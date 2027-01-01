@@ -219,7 +219,7 @@ std::optional<fs::path> FindGameByID(const fs::path& dir, const std::string& gam
                 }
                 fs::path overlay_zar = overlay;
                 overlay_zar += ".zar";
-                if (Core::FileSys::IsZArchiveFile(overlay_zar) &&
+                if (Core::FileSys::IsArchiveFile(overlay_zar) &&
                     Core::FileSys::ReadGameFile(overlay_zar, "sce_sys/param.sfo").has_value()) {
                     return root;
                 }
@@ -229,7 +229,7 @@ std::optional<fs::path> FindGameByID(const fs::path& dir, const std::string& gam
             }
             return std::nullopt;
         }
-        if (Core::FileSys::IsZArchiveFile(root) &&
+        if (Core::FileSys::IsArchiveFile(root) &&
             Core::FileSys::ReadGameFile(root, "sce_sys/param.sfo").has_value()) {
             return root;
         }

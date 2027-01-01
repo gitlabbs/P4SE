@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #include <algorithm>
 #include <array>
@@ -8,6 +9,8 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+
+#include <libatrac9.h>
 
 #include "common/elf_info.h"
 #include "common/logging/log.h"
@@ -70,12 +73,41 @@ struct AacInitParams {
 };
 static_assert(sizeof(AacInitParams) == sizeof(Ajm::AjmSidebandInitParameters));
 
+// ATRAC9 is decoded with LibAtrac9 directly, one superframe per call.
+struct At9State {
+    At9State() = default;
+    At9State(const At9State&) = delete;
+    ~At9State() {
+        Close();
+    }
+
+    void Close() {
+        if (handle) {
+            Atrac9ReleaseHandle(handle);
+            handle = nullptr;
+        }
+    }
+
+    bool Open() {
+        Close();
+        handle = Atrac9GetHandle();
+        return handle && Atrac9InitDecoder(handle, config_data.data()) == 0 &&
+               Atrac9GetCodecInfo(handle, &info) == 0;
+    }
+
+    void* handle{};
+    std::array<u8, ATRAC9_CONFIG_DATA_SIZE> config_data{};
+    Atrac9CodecInfo info{};
+    bool is_float{};
+};
+
 struct Decoder {
     Decoder(Ajm::AjmCodecType codec_type, Ajm::AjmInstanceFlags flags)
         : type(codec_type), instance(codec_type, flags) {}
 
     Ajm::AjmCodecType type;
     Ajm::AjmInstance instance;
+    At9State at9;
     std::mutex mutex;
 };
 
@@ -89,7 +121,8 @@ struct State {
 State g_state;
 
 bool IsSupportedCodecType(u32 codec_type) {
-    return codec_type == u32(OrbisAudiodecCodecType::Mp3) ||
+    return codec_type == u32(OrbisAudiodecCodecType::At9) ||
+           codec_type == u32(OrbisAudiodecCodecType::Mp3) ||
            codec_type == u32(OrbisAudiodecCodecType::Aac);
 }
 
@@ -172,6 +205,97 @@ s32 ValidateDecodeCtrl(const OrbisAudiodecCtrl* ctrl, s32 priority) {
     if (priority < MinPriority || priority > MaxPriority) {
         return ORBIS_AUDIODEC_ERROR_INVALID_PRIORITY;
     }
+    return ORBIS_OK;
+}
+
+s32 CreateAt9Decoder(OrbisAudiodecCtrl* ctrl) {
+    const auto* param = static_cast<const OrbisAudiodecAt9Param*>(ctrl->param);
+    auto* bsi = static_cast<OrbisAudiodecAt9BsiInfo*>(ctrl->bsi_info);
+    LOG_INFO(Lib_Audiodec, "ATRAC9 param size = {}, word size = {}, bsi size = {}", param->size,
+             param->word_size, bsi->size);
+    if (param->size != sizeof(OrbisAudiodecAt9Param)) {
+        return ORBIS_AUDIODEC_ERROR_INVALID_PARAM_SIZE;
+    }
+    if (bsi->size != sizeof(OrbisAudiodecAt9BsiInfo)) {
+        return ORBIS_AUDIODEC_ERROR_INVALID_BSI_INFO_SIZE;
+    }
+    if (param->word_size != 1 && param->word_size != 2) {
+        return ORBIS_AUDIODEC_ERROR_INVALID_WORD_LENGTH;
+    }
+    if (!IsCodecRegistered(OrbisAudiodecCodecType::At9)) {
+        bsi->result = ORBIS_AJM_ERROR_CODEC_NOT_REGISTERED;
+        return ORBIS_AUDIODEC_ERROR_API_FAIL;
+    }
+
+    const auto decoder =
+        std::make_shared<Decoder>(Ajm::AjmCodecType::At9Dec, Ajm::AjmInstanceFlags{});
+    At9State& at9 = decoder->at9;
+    std::copy_n(param->config_data, at9.config_data.size(), at9.config_data.begin());
+    at9.is_float = param->word_size == 2;
+    if (!at9.Open()) {
+        LOG_ERROR(Lib_Audiodec, "invalid ATRAC9 config data");
+        return ORBIS_AUDIODEC_ERROR_API_FAIL;
+    }
+
+    const Atrac9CodecInfo& info = at9.info;
+    const u32 samples = info.frameSamples * info.framesInSuperframe;
+    bsi->channels = info.channels;
+    bsi->bitrate = static_cast<u32>(u64(info.samplingRate) * info.superframeSize * 8 / samples);
+    bsi->sample_rate = info.samplingRate;
+    bsi->superframe_size = info.superframeSize;
+    bsi->frames_in_superframe = info.framesInSuperframe;
+    bsi->next_frame_size = info.superframeSize;
+    bsi->frame_samples = info.frameSamples;
+    bsi->result = 0;
+    return AddDecoder(decoder);
+}
+
+s32 DecodeAt9(Decoder& decoder, OrbisAudiodecCtrl* ctrl) {
+    auto* bsi = static_cast<OrbisAudiodecAt9BsiInfo*>(ctrl->bsi_info);
+    if (bsi->size != sizeof(OrbisAudiodecAt9BsiInfo)) {
+        return ORBIS_AUDIODEC_ERROR_INVALID_BSI_INFO_SIZE;
+    }
+    auto* au = ctrl->au_info;
+    auto* pcm = ctrl->pcm_item;
+
+    std::scoped_lock lock{decoder.mutex};
+    At9State& at9 = decoder.at9;
+    const Atrac9CodecInfo& info = at9.info;
+    const u32 sample_size = at9.is_float ? sizeof(float) : sizeof(s16);
+    const u32 frame_bytes = info.frameSamples * info.channels * sample_size;
+    const u32 output_size = frame_bytes * info.framesInSuperframe;
+    if (au->buf_size < static_cast<u32>(info.superframeSize)) {
+        return ORBIS_AUDIODEC_ERROR_INVALID_AU_SIZE;
+    }
+    if (pcm->buf_size < output_size) {
+        return ORBIS_AUDIODEC_ERROR_INVALID_PCM_SIZE;
+    }
+
+    const u8* input = au->buf;
+    u32 remaining = info.superframeSize;
+    u8* output = pcm->buf;
+    for (int frame = 0; frame < info.framesInSuperframe; ++frame) {
+        int used = 0;
+        const int ret =
+            at9.is_float
+                ? Atrac9DecodeF32(at9.handle, input, static_cast<int>(remaining),
+                                  reinterpret_cast<float*>(output), &used, 0)
+                : Atrac9Decode(at9.handle, input, static_cast<int>(remaining),
+                               reinterpret_cast<s16*>(output), &used, 0);
+        if (ret != 0 || used <= 0 || static_cast<u32>(used) > remaining) {
+            LOG_ERROR(Lib_Audiodec, "ATRAC9 decode failed, error = {:#x}", u32(ret));
+            bsi->result = ret;
+            at9.Open(); // Start the next superframe from a clean state.
+            return ORBIS_AUDIODEC_ERROR_API_FAIL;
+        }
+        input += used;
+        remaining -= used;
+        output += frame_bytes;
+    }
+
+    au->buf_size = info.superframeSize;
+    pcm->buf_size = output_size;
+    bsi->result = 0;
     return ORBIS_OK;
 }
 
@@ -395,6 +519,8 @@ s32 DecodeInternal(s32 handle, OrbisAudiodecCtrl* ctrl, s32 priority) {
         return ORBIS_AUDIODEC_ERROR_INVALID_HANDLE;
     }
     switch (decoder->type) {
+    case Ajm::AjmCodecType::At9Dec:
+        return DecodeAt9(*decoder, ctrl);
     case Ajm::AjmCodecType::Mp3Dec:
         return DecodeMp3(handle, *decoder, ctrl);
     case Ajm::AjmCodecType::M4aacDec:
@@ -447,6 +573,9 @@ s32 PS4_SYSV_ABI sceAudiodecCreateDecoder(OrbisAudiodecCtrl* ctrl, u32 codec_typ
     }
     s32 ret = ORBIS_AUDIODEC_ERROR_API_FAIL;
     switch (OrbisAudiodecCodecType(codec_type)) {
+    case OrbisAudiodecCodecType::At9:
+        ret = CreateAt9Decoder(ctrl);
+        break;
     case OrbisAudiodecCodecType::Mp3:
         ret = CreateMp3Decoder(ctrl);
         break;
@@ -477,6 +606,10 @@ s32 PS4_SYSV_ABI sceAudiodecClearContext(s32 handle) {
     const auto decoder = FindDecoder(handle);
     if (!decoder) {
         return ORBIS_AUDIODEC_ERROR_INVALID_HANDLE;
+    }
+    if (decoder->type == Ajm::AjmCodecType::At9Dec) {
+        std::scoped_lock lock{decoder->mutex};
+        return decoder->at9.Open() ? ORBIS_OK : ORBIS_AUDIODEC_ERROR_API_FAIL;
     }
     Ajm::AjmSidebandResult result{};
     Ajm::AjmJob job{};

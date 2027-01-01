@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #pragma once
 
@@ -42,6 +43,27 @@ struct OrbisAudiodecCtrl {
     OrbisAudiodecPcmItem* pcm_item;
 };
 static_assert(sizeof(OrbisAudiodecCtrl) == 0x20);
+
+struct OrbisAudiodecAt9Param {
+    u32 size;
+    s32 word_size; ///< 0 = 24 bit, 1 = 16 bit, 2 = float
+    u8 config_data[4];
+};
+static_assert(sizeof(OrbisAudiodecAt9Param) == 0xC);
+
+// The size (36) is known; the order of the middle fields is a best guess.
+struct OrbisAudiodecAt9BsiInfo {
+    u32 size;
+    u32 channels;
+    u32 bitrate;
+    u32 sample_rate;
+    u32 superframe_size;
+    u32 frames_in_superframe;
+    u32 next_frame_size;
+    u32 frame_samples;
+    s32 result;
+};
+static_assert(sizeof(OrbisAudiodecAt9BsiInfo) == 0x24);
 
 struct OrbisAudiodecMp3Param {
     u32 size;

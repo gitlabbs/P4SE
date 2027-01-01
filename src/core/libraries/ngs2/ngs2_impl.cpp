@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #include <algorithm>
 #include <array>
@@ -63,6 +64,7 @@ struct RackConfig {
     u32 maxInputs{1};
     u32 maxChannelWorks{};
     std::array<u32, 9> extra{};
+    u32 customId{}; ///< Rack id the game asked for, when it is a custom rack
 };
 
 struct System {
@@ -203,6 +205,51 @@ s32 ReadSystemOption(const OrbisNgs2SystemOption* option, OrbisNgs2SystemOption&
     return ORBIS_OK;
 }
 
+s32 ReadRackOption(u32 rackId, const OrbisNgs2RackOption* option, RackConfig& result);
+
+// Custom racks are approximated by the built-in rack of the same kind. Only the common option
+// header is read; the module list that follows it is ignored.
+s32 ReadCustomRackOption(u32 rackId, const OrbisNgs2RackOption* option, RackConfig& result) {
+    const auto custom = static_cast<RackId>(rackId);
+    const auto base_id = custom == RackId::CustomSampler     ? RackId::Sampler
+                         : custom == RackId::CustomSubmixer ? RackId::Submixer
+                                                            : RackId::Mastering;
+    const auto status = ReadRackOption(static_cast<u32>(base_id), nullptr, result);
+    if (status < 0) {
+        return status;
+    }
+    result.customId = rackId;
+    if (!option) {
+        return ORBIS_OK;
+    }
+    if (option->size < sizeof(*option)) {
+        return ORBIS_NGS2_ERROR_INVALID_OPTION_SIZE;
+    }
+
+    auto& base = result.option;
+    std::copy_n(option->name, sizeof(base.name), base.name);
+    if (ValidGrain(option->maxGrainSamples)) {
+        base.maxGrainSamples = option->maxGrainSamples;
+    }
+    const u32 voice_limit = base_id == RackId::Mastering ? 256 : 1024;
+    base.maxVoices = std::clamp<u32>(option->maxVoices, 1, voice_limit);
+    if (base_id != RackId::Sampler) {
+        base.maxInputDelayBlocks = std::clamp<u32>(option->maxInputDelayBlocks, 1, 1024);
+    }
+    if (base_id != RackId::Mastering) {
+        base.maxMatrices = std::clamp<u32>(option->maxMatrices, 1, 16);
+        base.maxPorts = std::clamp<u32>(option->maxPorts, 1, 16);
+    }
+
+    if (base_id == RackId::Sampler) {
+        result.extra[0] = result.extra[5] = result.extra[6] = base.maxVoices;
+        result.maxChannelWorks = base.maxVoices;
+    } else {
+        result.maxChannelWorks = base.maxVoices * result.maxChannels;
+    }
+    return ORBIS_OK;
+}
+
 s32 ReadRackOption(u32 rackId, const OrbisNgs2RackOption* option, RackConfig& result) {
     result = {};
     const auto id = static_cast<RackId>(rackId);
@@ -232,8 +279,9 @@ s32 ReadRackOption(u32 rackId, const OrbisNgs2RackOption* option, RackConfig& re
     case RackId::CustomSampler:
     case RackId::CustomSubmixer:
     case RackId::CustomMastering:
-        LOG_ERROR(Lib_Ngs2, "Custom rack creation is not implemented (id={:#x})", rackId);
-        return ORBIS_NGS2_ERROR_FAIL;
+        LOG_WARNING(Lib_Ngs2, "Custom rack {:#x} is approximated, option size {:#x}", rackId,
+                    option ? option->size : 0);
+        return ReadCustomRackOption(rackId, option, result);
     default:
         return ORBIS_NGS2_ERROR_INVALID_RACK_ID;
     }
@@ -515,7 +563,7 @@ s32 CreateRack(const std::shared_ptr<System>& system, const RackConfig& config,
         info.bufferInfo = buffer;
         info.ownerSystemHandle = system->handle;
         info.type = static_cast<u32>(config.type);
-        info.rackId = static_cast<u32>(config.id);
+        info.rackId = config.customId ? config.customId : static_cast<u32>(config.id);
         info.uid = AllocateUid();
         info.stateFlags = StateFlagInUse;
         info.minGrainSamples = MinGrainSamples;
@@ -808,6 +856,10 @@ s32 ApplyVoiceParam(const HandleEntry& entry, const OrbisNgs2VoiceParamHeader& h
     }
     default: {
         const u32 family = header.id & 0xF0000000;
+        if (rack.config.customId) {
+            LOG_WARNING(Lib_Ngs2, "Unimplemented custom voice param id {:#x}", header.id);
+            return ORBIS_OK;
+        }
         if ((family == 0x10000000 && rack.config.id == RackId::Sampler) ||
             (family == 0x20000000 &&
              (rack.config.id == RackId::Submixer || rack.config.id == RackId::Reverb)) ||

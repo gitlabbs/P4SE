@@ -6,7 +6,15 @@
 #include "common/elf_info.h"
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
 #include "common/logging/log.h"
+#include "common/thread.h"
 #include "core/libraries/ajm/ajm.h"
 #include "core/libraries/app_content/app_content.h"
 #include "core/libraries/audio/audioin.h"
@@ -301,15 +309,86 @@ void InitHLELibs(HleModuleRegistry& hle_modules) {
 
 namespace Core {
 
-void TraceHleResult(const char* signature, u32 result, VAddr caller) {
-    std::string_view name{signature};
+namespace {
+
+std::string_view HleName(const char* signature) {
+    std::string_view name{signature ? signature : ""};
     if (const auto start = name.find("Libraries::"); start != std::string_view::npos) {
         name.remove_prefix(start + std::string_view{"Libraries::"}.size());
         if (const auto end = name.find_first_of(",>];("); end != std::string_view::npos) {
             name = name.substr(0, end);
         }
     }
-    LOG_INFO(Core, "HLE {} returned {:#x} to {:#x}", name, result, caller);
+    return name;
+}
+
+struct HleThreadEntry {
+    HleThreadState state;
+    std::string name;
+    u64 reported_calls{};
+};
+
+struct HleThreads {
+    std::mutex mutex;
+    std::vector<std::unique_ptr<HleThreadEntry>> entries;
+};
+
+/// Writes where every thread is once the picture has stood still for a while.
+void WatchdogLoop(HleThreads* threads) {
+    Common::SetCurrentThreadName("P4SE:Watchdog");
+    constexpr int PeriodSeconds = 5;
+    constexpr int StallPeriods = 3;
+    constexpr int MaxReports = 4;
+    u64 last_flips = 0;
+    int stalled = 0;
+    int reports = 0;
+    while (true) {
+        std::this_thread::sleep_for(std::chrono::seconds(PeriodSeconds));
+        const u64 flips = g_flip_count.load(std::memory_order_relaxed);
+        if (flips != last_flips) {
+            last_flips = flips;
+            stalled = 0;
+            continue;
+        }
+        if (++stalled < StallPeriods || reports >= MaxReports) {
+            continue;
+        }
+        stalled = 0;
+        ++reports;
+        std::scoped_lock lock{threads->mutex};
+        LOG_WARNING(Core, "No new frame for {} s (flips so far: {}). Threads:",
+                    PeriodSeconds * StallPeriods, flips);
+        for (const auto& entry : threads->entries) {
+            const u64 calls = entry->state.calls.load(std::memory_order_relaxed);
+            LOG_WARNING(Core, "  [{}] {} {} from {:#x}, {} calls since last report", entry->name,
+                        entry->state.inside.load(std::memory_order_relaxed) ? "inside" : "after",
+                        HleName(entry->state.function.load(std::memory_order_relaxed)),
+                        entry->state.caller.load(std::memory_order_relaxed),
+                        calls - entry->reported_calls);
+            entry->reported_calls = calls;
+        }
+    }
+}
+
+} // namespace
+
+HleThreadState* RegisterHleThread() {
+    // Never freed: guest threads may still be calling while the process exits.
+    static HleThreads* const threads = [] {
+        auto* result = new HleThreads;
+        std::thread{WatchdogLoop, result}.detach();
+        return result;
+    }();
+    auto entry = std::make_unique<HleThreadEntry>();
+    entry->name = Common::GetCurrentThreadName();
+    auto* const state = &entry->state;
+    std::scoped_lock lock{threads->mutex};
+    threads->entries.push_back(std::move(entry));
+    return state;
+}
+
+void TraceHleResult(const char* signature, u32 result, VAddr caller) {
+    LOG_INFO(Core, "HLE {} returned {:#x} to {:#x}", HleName(signature), result, caller);
 }
 
 } // namespace Core

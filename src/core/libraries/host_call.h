@@ -31,6 +31,21 @@ constexpr bool IsTracedLibrary(std::string_view signature) {
            signature.find("Ajm") != std::string_view::npos;
 }
 
+/// The last HLE call of one thread, read by the watchdog when the picture stops updating.
+struct HleThreadState {
+    std::atomic<const char*> function{};
+    std::atomic<VAddr> caller{};
+    std::atomic<u64> calls{};
+    std::atomic<bool> inside{};
+};
+
+/// Adds the calling thread to the watchdog and starts the watchdog on first use.
+HleThreadState* RegisterHleThread();
+inline thread_local HleThreadState* g_hle_thread{};
+
+/// Frames the video output has flipped so far.
+inline std::atomic<u64> g_flip_count{};
+
 template <auto f, bool posix_to_orbis = false>
 struct HostCallWrapperImpl;
 
@@ -42,7 +57,16 @@ struct HostCallWrapperImpl<func, posix_to_orbis> {
         if (g_host_import_target != reinterpret_cast<VAddr>(&wrap)) {
             g_guest_caller_address = reinterpret_cast<VAddr>(__builtin_return_address(0));
         }
+        if (!g_hle_thread) {
+            g_hle_thread = RegisterHleThread();
+        }
+        HleThreadState* const state = g_hle_thread;
+        state->function.store(__PRETTY_FUNCTION__, std::memory_order_relaxed);
+        state->caller.store(g_guest_caller_address, std::memory_order_relaxed);
+        state->calls.fetch_add(1, std::memory_order_relaxed);
+        state->inside.store(true, std::memory_order_relaxed);
         SCOPE_EXIT {
+            state->inside.store(false, std::memory_order_relaxed);
             g_guest_caller_address = previous_caller;
         };
 

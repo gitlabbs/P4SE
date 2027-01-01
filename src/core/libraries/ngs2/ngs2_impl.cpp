@@ -330,9 +330,9 @@ s32 ReadRackOption(u32 rackId, const OrbisNgs2RackOption* option, RackConfig& re
         return ORBIS_NGS2_ERROR_INVALID_MAX_VOICES;
     }
 
-    if ((id == RackId::Mastering || id == RackId::Submixer)
-            ? (base.maxInputDelayBlocks < 1 || base.maxInputDelayBlocks > 1024)
-            : base.maxInputDelayBlocks != 0) {
+    // DOA Xtreme 3 asks about a rack with a delay value this check used to refuse, then shuts its
+    // sound system down and crashes. Nothing here depends on the value, so only bound it.
+    if (base.maxInputDelayBlocks > 1024) {
         return ORBIS_NGS2_ERROR_INVALID_MAX_INPUT_DELAY_BLOCKS;
     }
 
@@ -1112,11 +1112,27 @@ s32 SystemDestroy(OrbisNgs2Handle systemHandle, OrbisNgs2ContextBufferInfo* outB
     return ORBIS_OK;
 }
 
+namespace {
+void LogRejectedRack(u32 rackId, const OrbisNgs2RackOption* option, s32 error) {
+    if (!option || option->size < sizeof(*option)) {
+        LOG_WARNING(Lib_Ngs2, "Rack {:#x} rejected with {:#x}", rackId, static_cast<u32>(error));
+        return;
+    }
+    LOG_WARNING(Lib_Ngs2,
+                "Rack {:#x} rejected with {:#x}: size {:#x}, flags {:#x}, grain {}, voices {}, "
+                "delay {}, matrices {}, ports {}",
+                rackId, static_cast<u32>(error), option->size, option->flags,
+                option->maxGrainSamples, option->maxVoices, option->maxInputDelayBlocks,
+                option->maxMatrices, option->maxPorts);
+}
+} // namespace
+
 s32 RackQueryBufferSize(u32 rackId, const OrbisNgs2RackOption* option,
                         OrbisNgs2ContextBufferInfo* outBufferInfo) {
     RackConfig config;
     const auto result = ReadRackOption(rackId, option, config);
     if (result < 0) {
+        LogRejectedRack(rackId, option, result);
         return result;
     }
 
@@ -1134,6 +1150,7 @@ s32 RackCreate(OrbisNgs2Handle systemHandle, u32 rackId, const OrbisNgs2RackOpti
     RackConfig config;
     auto result = ReadRackOption(rackId, option, config);
     if (result < 0) {
+        LogRejectedRack(rackId, option, result);
         return result;
     }
 

@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-01.
 
 #pragma once
 
+#include <atomic>
+#include <string_view>
 #include <type_traits>
 
 #include "common/scope_exit.h"
@@ -14,6 +17,19 @@ namespace Core {
 /// Return address of the most recent guest call into an HLE function on this thread.
 inline thread_local VAddr g_guest_caller_address{};
 inline thread_local VAddr g_host_import_target{};
+
+/// How many results of one HLE function are written to the log.
+inline constexpr u32 HleTraceLimit = 8;
+
+/// Writes the result an HLE function handed back to the game. `signature` names the function.
+void TraceHleResult(const char* signature, u32 result, VAddr caller);
+
+/// Audio calls are logged even when they succeed, to show the order the game makes them in.
+constexpr bool IsTracedLibrary(std::string_view signature) {
+    return signature.find("Ngs2") != std::string_view::npos ||
+           signature.find("Audio") != std::string_view::npos ||
+           signature.find("Ajm") != std::string_view::npos;
+}
 
 template <auto f, bool posix_to_orbis = false>
 struct HostCallWrapperImpl;
@@ -34,6 +50,17 @@ struct HostCallWrapperImpl<func, posix_to_orbis> {
             func(args...);
         } else {
             const ReturnType result = func(args...);
+            if constexpr ((std::is_integral_v<ReturnType> || std::is_enum_v<ReturnType>) &&
+                          sizeof(ReturnType) == sizeof(u32)) {
+                static std::atomic<u32> traced{0};
+                static constexpr bool always = IsTracedLibrary(__PRETTY_FUNCTION__);
+                const u32 value = static_cast<u32>(result);
+                const bool failed = (value >> 24) == 0x80 || (posix_to_orbis && value != 0);
+                if ((always || failed) && traced.load(std::memory_order_relaxed) < HleTraceLimit &&
+                    traced.fetch_add(1, std::memory_order_relaxed) < HleTraceLimit) {
+                    TraceHleResult(__PRETTY_FUNCTION__, value, g_guest_caller_address);
+                }
+            }
             if constexpr (posix_to_orbis) {
                 static_assert(std::is_integral_v<ReturnType>,
                               "POSIX-to-Orbis conversion requires an integer result");

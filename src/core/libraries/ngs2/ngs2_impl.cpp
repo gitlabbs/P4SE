@@ -1130,6 +1130,7 @@ s32 RackQueryBufferSize(u32 rackId, const OrbisNgs2RackOption* option,
 
 s32 RackCreate(OrbisNgs2Handle systemHandle, u32 rackId, const OrbisNgs2RackOption* option,
                const OrbisNgs2ContextBufferInfo* bufferInfo, OrbisNgs2Handle* outHandle) {
+    LOG_INFO(Lib_Ngs2, "rack id = {:#x}", rackId);
     RackConfig config;
     auto result = ReadRackOption(rackId, option, config);
     if (result < 0) {

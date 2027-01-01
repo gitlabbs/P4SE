@@ -6,6 +6,7 @@
 #include "common/elf_info.h"
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
+#include "common/logging/log.h"
 #include "core/libraries/ajm/ajm.h"
 #include "core/libraries/app_content/app_content.h"
 #include "core/libraries/audio/audioin.h"
@@ -297,3 +298,18 @@ void InitHLELibs(HleModuleRegistry& hle_modules) {
 }
 
 } // namespace Libraries
+
+namespace Core {
+
+void TraceHleResult(const char* signature, u32 result, VAddr caller) {
+    std::string_view name{signature};
+    if (const auto start = name.find("Libraries::"); start != std::string_view::npos) {
+        name.remove_prefix(start + std::string_view{"Libraries::"}.size());
+        if (const auto end = name.find_first_of(",>];("); end != std::string_view::npos) {
+            name = name.substr(0, end);
+        }
+    }
+    LOG_INFO(Core, "HLE {} returned {:#x} to {:#x}", name, result, caller);
+}
+
+} // namespace Core

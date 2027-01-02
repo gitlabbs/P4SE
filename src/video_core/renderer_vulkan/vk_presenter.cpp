@@ -11,6 +11,7 @@
 #include "core/emulator_settings.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/system/systemservice.h"
+#include "core/photo_album.h"
 #include "imgui/friends_layer.h"
 #include "imgui/invitation_prompt_layer.h"
 #include "imgui/renderer/imgui_core.h"
@@ -704,13 +705,18 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     const u32 capture_game_only_count = VideoCore::ConsumeGameOnlyScreenshotRequests();
     std::optional<ScreenshotReadback> pending_screenshot;
 
+    const u32 photo_count = Core::PhotoAlbum::ConsumeFramePhotoRequests();
+
     // Capture the guest output before any host-side scaling (FSR/PP) is applied.
-    if (capture_game_only_count > 0) {
+    if (capture_game_only_count > 0 || photo_count > 0) {
         const bool hdr_encoded =
             attribute.attrib.pixel_format == Libraries::VideoOut::PixelFormat::A2R10G10B10Bt2020Pq;
+        auto paths = BuildScreenshotPaths(ScreenshotKind::GameOnly, capture_game_only_count);
+        if (photo_count > 0) {
+            paths.push_back(Core::PhotoAlbum::NewPhotoPath(".png"));
+        }
         auto& readback = pending_screenshot.emplace(
-            instance, ScreenshotKind::GameOnly,
-            BuildScreenshotPaths(ScreenshotKind::GameOnly, capture_game_only_count),
+            instance, ScreenshotKind::GameOnly, std::move(paths),
             image_size.width, image_size.height, view_info.format, hdr_encoded);
         const vk::BufferImageCopy copy_region = {
             .bufferOffset = 0,

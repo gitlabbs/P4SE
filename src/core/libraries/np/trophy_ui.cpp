@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-02.
 
 #include <atomic>
 #include <filesystem>
@@ -226,7 +227,7 @@ TrophyUI::TrophyUI(const std::filesystem::path& iconPath, const std::string& tit
                                                                "tex_system_notification",
                                                                "tex_default_icon_notification",
                                                            });
-            auto sys_icon_data = LoadAssetData(sys_icon_candidates, "src/resources/shadps4.png");
+            auto sys_icon_data = LoadAssetData(sys_icon_candidates, "src/resources/p4se.png");
             if (!sys_icon_data.empty()) {
                 trophy_icon = RefCountedTexture::DecodePngTexture(sys_icon_data);
             }
@@ -241,7 +242,7 @@ TrophyUI::TrophyUI(const std::filesystem::path& iconPath, const std::string& tit
     }
 
     auto ps_candidates = GetTextureCandidatePaths(CustomTrophy_Dir, {"tex_ps_button", "ps_button"});
-    auto ps_data = LoadAssetData(ps_candidates, "src/resources/shadps4.png");
+    auto ps_data = LoadAssetData(ps_candidates, "src/resources/p4se.png");
     if (!ps_data.empty()) {
         ps_button_icon = RefCountedTexture::DecodePngTexture(ps_data);
     }

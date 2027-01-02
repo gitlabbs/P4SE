@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-02.
 
 #include <mutex>
 #include <optional>
@@ -18,7 +19,7 @@ std::queue<NotificationInfo> notif_queue;
 std::mutex queueMtx;
 
 const std::map<shadNotifications::stockIcons, std::string> iconMap = {
-    {shadNotifications::stockIcons::shadPS4, "src/resources/shadps4.png"},
+    {shadNotifications::stockIcons::shadPS4, "src/resources/p4se.png"},
     {shadNotifications::stockIcons::Settings, "src/resources/big_picture/settings.png"},
     {shadNotifications::stockIcons::Profiles, "src/resources/big_picture/profiles.png"},
     {shadNotifications::stockIcons::Input, "src/resources/big_picture/controller.png"},

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-02.
 
 #include <algorithm>
 #include <array>
@@ -656,7 +657,7 @@ SystemNotificationUI::SystemNotificationUI(const std::filesystem::path& iconPath
             notif_icon = RefCountedTexture::DecodePngTexture(std::move(sys_icon_data));
             icon_bg_color = is_white_bg ? IM_COL32(0, 55, 145, 255) : 0;
         } else {
-            auto embedded_data = LoadAssetData({}, "src/resources/shadps4.png");
+            auto embedded_data = LoadAssetData({}, "src/resources/p4se.png");
             if (!embedded_data.empty()) {
                 notif_icon = RefCountedTexture::DecodePngTexture(std::move(embedded_data));
                 icon_bg_color = 0;

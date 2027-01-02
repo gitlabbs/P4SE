@@ -825,6 +825,8 @@ set(COMPANION_LIBS  src/core/libraries/companion/companion_httpd.cpp
 )
 set(DEV_TOOLS src/core/devtools/layer.cpp
               src/core/frame_stats.h
+              src/core/photo_album.cpp
+              src/core/photo_album.h
               src/imgui/game_overlay.cpp
               src/imgui/game_overlay.h
               src/core/devtools/layer.h
@@ -1602,7 +1604,7 @@ cmrc_add_resource_library(embedded-resources
         src/resources/bronze.png
         src/resources/gold.png
         src/resources/platinum.png
-        src/resources/shadps4.png
+        src/resources/p4se.png
         src/resources/silver.png
         src/resources/trophy.wav
         src/resources/amd_rcp_index_table.bin.zstd

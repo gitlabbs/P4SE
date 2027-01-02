@@ -1,13 +1,20 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-02.
 
+#include <algorithm>
+#include <cstring>
+#include <vector>
 #include <magic_enum/magic_enum.hpp>
 
 #include "common/alignment.h"
 #include "common/assert.h"
+#include "common/io_file.h"
 #include "common/logging/log.h"
+#include "common/stb.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
+#include "core/photo_album.h"
 #include "jpeg_error.h"
 #include "jpegenc.h"
 
@@ -161,6 +168,77 @@ s32 PS4_SYSV_ABI sceJpegEncDelete(OrbisJpegEncHandle handle) {
     return ORBIS_OK;
 }
 
+/// Unpacks the guest image to tightly packed RGB, or to one channel for grayscale.
+static std::vector<u8> UnpackImage(const OrbisJpegEncEncodeParam& param, int& channels) {
+    const u32 width = param.image_width;
+    channels = param.pixel_format == ORBIS_JPEG_ENC_PIXEL_FORMAT_Y8 ? 1 : 3;
+    std::vector<u8> out(size_t{width} * param.image_height * channels);
+    u8* dst = out.data();
+    const auto clamp = [](int v) { return static_cast<u8>(std::clamp(v, 0, 255)); };
+    for (u32 y = 0; y < param.image_height; ++y) {
+        const u8* row = static_cast<const u8*>(param.image) + size_t{y} * param.image_pitch;
+        for (u32 x = 0; x < width; ++x, dst += channels) {
+            switch (param.pixel_format) {
+            case ORBIS_JPEG_ENC_PIXEL_FORMAT_R8G8B8A8:
+                std::memcpy(dst, row + x * 4, 3);
+                break;
+            case ORBIS_JPEG_ENC_PIXEL_FORMAT_B8G8R8A8:
+                dst[0] = row[x * 4 + 2];
+                dst[1] = row[x * 4 + 1];
+                dst[2] = row[x * 4];
+                break;
+            case ORBIS_JPEG_ENC_PIXEL_FORMAT_Y8U8Y8V8: {
+                const u8* pair = row + (x / 2) * 4;
+                const int luma = pair[(x % 2) * 2];
+                const int u = pair[1] - 128;
+                const int v = pair[3] - 128;
+                dst[0] = clamp(luma + ((359 * v) >> 8));
+                dst[1] = clamp(luma - ((88 * u + 183 * v) >> 8));
+                dst[2] = clamp(luma + ((454 * u) >> 8));
+                break;
+            }
+            default:
+                dst[0] = row[x];
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+/// Encodes with the best quality that still fits into the game's buffer.
+static std::vector<u8> EncodeJpeg(const OrbisJpegEncEncodeParam& param) {
+    int channels = 3;
+    const auto pixels = UnpackImage(param, channels);
+    const auto append = [](void* context, void* data, int size) {
+        auto& out = *static_cast<std::vector<u8>*>(context);
+        const u8* bytes = static_cast<const u8*>(data);
+        out.insert(out.end(), bytes, bytes + size);
+    };
+    std::vector<u8> jpeg;
+    for (const int quality : {95, 90, 80, 65, 50, 30, 10}) {
+        jpeg.clear();
+        if (stbi_write_jpg_to_func(append, &jpeg, param.image_width, param.image_height, channels,
+                                   pixels.data(), quality) &&
+            jpeg.size() <= param.jpeg_size) {
+            return jpeg;
+        }
+    }
+    return {};
+}
+
+static void SaveToAlbum(const std::vector<u8>& jpeg) {
+    // The game's own picture is small but free of menus; the frame is the full size screen.
+    const auto path = Core::PhotoAlbum::NewPhotoPath("_small.jpg");
+    Common::FS::IOFile file(path, Common::FS::FileAccessMode::Create);
+    if (file.IsOpen() && file.WriteRaw<u8>(jpeg.data(), jpeg.size()) == jpeg.size()) {
+        LOG_INFO(Lib_Jpeg, "Saved photo: {}", path.string());
+    } else {
+        LOG_ERROR(Lib_Jpeg, "Failed saving photo to {}", path.string());
+    }
+    Core::PhotoAlbum::RequestFramePhoto();
+}
+
 s32 PS4_SYSV_ABI sceJpegEncEncode(OrbisJpegEncHandle handle, const OrbisJpegEncEncodeParam* param,
                                   OrbisJpegEncOutputInfo* output_info) {
     if (auto handle_ret = ValidateJpecEngHandle(handle); handle_ret != ORBIS_OK) {
@@ -172,18 +250,23 @@ s32 PS4_SYSV_ABI sceJpegEncEncode(OrbisJpegEncHandle handle, const OrbisJpegEncE
         return param_ret;
     }
 
-    LOG_ERROR(Lib_Jpeg,
-              "(STUBBED) image_size = {} , jpeg_size = {} , image_width = {} , image_height = {} , "
-              "image_pitch = {} , pixel_format = {} , encode_mode = {} , color_space = {} , "
-              "sampling_type = {} , compression_ratio = {} , restart_interval = {}",
-              param->image_size, param->jpeg_size, param->image_width, param->image_height,
-              param->image_pitch, magic_enum::enum_name(param->pixel_format),
-              magic_enum::enum_name(param->encode_mode), magic_enum::enum_name(param->color_space),
-              magic_enum::enum_name(param->sampling_type), param->compression_ratio,
-              param->restart_interval);
+    if (!param->image || !param->jpeg) {
+        return ORBIS_JPEG_ENC_ERROR_INVALID_ADDR;
+    }
+
+    LOG_INFO(Lib_Jpeg, "Encoding {}x{} {} into a buffer of {} bytes", param->image_width,
+             param->image_height, magic_enum::enum_name(param->pixel_format), param->jpeg_size);
+
+    const auto jpeg = EncodeJpeg(*param);
+    if (jpeg.empty()) {
+        LOG_ERROR(Lib_Jpeg, "JPEG does not fit into {} bytes", param->jpeg_size);
+        return ORBIS_JPEG_ENC_ERROR_INVALID_SIZE;
+    }
+    std::memcpy(param->jpeg, jpeg.data(), jpeg.size());
+    SaveToAlbum(jpeg);
 
     if (output_info) {
-        output_info->size = param->jpeg_size;
+        output_info->size = static_cast<u32>(jpeg.size());
         output_info->height = param->image_height;
     }
     return ORBIS_OK;

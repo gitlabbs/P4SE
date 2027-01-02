@@ -158,6 +158,13 @@ Error PS4_SYSV_ABI sceErrorDialogOpen(const Param* param) {
     LOG_ERROR(Lib_ErrorDialog, "the game shows an error dialog, code {:#x}", err);
     ASSERT(param->size == sizeof(Param));
 
+    // Network errors (0x8055xxxx) only say that PSN is unreachable, which is always so here:
+    // report the dialog as already closed instead of showing it.
+    if ((err & 0xffff0000) == 0x80550000) {
+        g_status = Status::FINISHED;
+        return Error::OK;
+    }
+
     const std::string err_message = fmt::format("An error has occurred. \nCode: {:#X}", err);
     g_status = Status::RUNNING;
     g_dialog_ui = ErrorDialogUi{&g_status, err_message};

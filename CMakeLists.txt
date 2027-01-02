@@ -824,6 +824,9 @@ set(COMPANION_LIBS  src/core/libraries/companion/companion_httpd.cpp
                     src/core/libraries/companion/companion_error.h
 )
 set(DEV_TOOLS src/core/devtools/layer.cpp
+              src/core/frame_stats.h
+              src/imgui/game_overlay.cpp
+              src/imgui/game_overlay.h
               src/core/devtools/layer.h
               src/core/devtools/layer_extra.cpp
               src/core/devtools/options.cpp

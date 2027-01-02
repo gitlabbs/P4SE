@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-02.
 
 #include "layer.h"
 
@@ -18,6 +19,7 @@
 #include "video_core/renderer_vulkan/vk_presenter.h"
 #include "widget/frame_dump.h"
 #include "widget/frame_graph.h"
+#include "imgui/game_overlay.h"
 #include "widget/gpu_memory.h"
 #include "widget/memory_map.h"
 #include "widget/module_list.h"
@@ -31,13 +33,11 @@ using L = ::Core::Devtools::Layer;
 
 static bool show_simple_fps = false;
 static bool visibility_toggled = false;
-static bool fps_pinned = false;
 static bool show_quit_window = false;
 
 static bool show_volume = false;
 static float volume_start_time;
 
-static float fps_scale = 1.0f;
 static int dump_frame_count = 1;
 
 static Widget::FrameGraph frame_graph;
@@ -278,26 +278,8 @@ void L::DrawAdvanced() {
     }
 }
 
-void L::DrawSimple() {
-    const float frameRate = DebugState.Framerate;
-    if (frameRate < 10) {
-        PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.0f, 0.0f, 1.0f)); // Red
-    } else if (frameRate >= 10 && frameRate < 20) {
-        PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.5f, 0.0f, 1.0f)); // Orange
-    } else {
-        PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f)); // White
-    }
-    Text("%d FPS (%.1f ms)", static_cast<int>(std::round(frameRate)), 1000.0f / frameRate);
-    PopStyleColor();
-}
-
 static void LoadSettings(const char* line) {
     int i;
-    float f;
-    if (sscanf(line, "fps_scale=%f", &f) == 1) {
-        fps_scale = f;
-        return;
-    }
     if (sscanf(line, "show_advanced_debug=%d", &i) == 1) {
         DebugState.IsShowingDebugMenuBar() = i != 0;
         return;
@@ -330,7 +312,8 @@ static void LoadSettings(const char* line) {
 
 void L::SetupSettings() {
     frame_graph.is_open = true;
-    show_simple_fps = EmulatorSettings.IsShowFpsCounter();
+    // On from the start; F10 hides it.
+    show_simple_fps = true;
     visibility_toggled = show_simple_fps;
 
     using SettingLoader = void (*)(const char*);
@@ -361,7 +344,6 @@ void L::SetupSettings() {
     };
     handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* buf) {
         buf->appendf("[%s][Data]\n", handler->TypeName);
-        buf->appendf("fps_scale=%f\n", fps_scale);
         buf->appendf("show_advanced_debug=%d\n", DebugState.IsShowingDebugMenuBar());
         buf->appendf("show_frame_graph=%d\n", frame_graph.is_open);
         buf->appendf("show_shader_list=%d\n", shader_list.open);
@@ -421,38 +403,9 @@ void L::Draw() {
     }
 
     if (show_simple_fps) {
-        if (Begin("Video Info", nullptr,
-                  ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDecoration |
-                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) {
-            if (visibility_toggled) {
-                fps_pinned = true;
-                visibility_toggled = false;
-            }
-            if (GetCurrentContext()->MovingWindow == GetCurrentWindowRead() &&
-                IsMouseDragging(ImGuiMouseButton_Left)) {
-                fps_pinned = false;
-            }
-            if (fps_pinned) {
-                SetWindowPos({GetIO().DisplaySize.x - GetCurrentWindowRead()->SizeFull.x, 0.0f});
-            }
-            if (BeginPopupContextWindow()) {
-#define M(label, value)                                                                            \
-    if (MenuItem(label, nullptr, fps_scale == value))                                              \
-    fps_scale = value
-                M("0.5x", 0.5f);
-                M("1.0x", 1.0f);
-                M("1.5x", 1.5f);
-                M("2.0x", 2.0f);
-                M("2.5x", 2.5f);
-                EndPopup();
-#undef M
-            }
-            KeepWindowInside();
-            SetWindowFontScale(fps_scale);
-            DrawSimple();
-        }
-        End();
+        Overlay::DrawFrameStats();
     }
+    Overlay::DrawButtonHints();
 
     if (DebugState.IsShowingDebugMenuBar()) {
         PushFont(io.Fonts->Fonts[IMGUI_FONT_MONO]);

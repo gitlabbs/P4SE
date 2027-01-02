@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-02.
 
 #pragma once
 #include <string>
@@ -21,7 +22,6 @@ public:
 private:
     static void DrawMenuBar();
     static void DrawAdvanced();
-    static void DrawSimple();
 };
 
 } // namespace Core::Devtools

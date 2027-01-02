@@ -1,5 +1,6 @@
 ﻿// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-02.
 
 #include <algorithm>
 #include <cmath>
@@ -345,6 +346,21 @@ void GameControllers::TryOpenSDLControllers() {
     int controller_count;
     SDL_JoystickID* new_joysticks = SDL_GetGamepads(&controller_count);
     LOG_INFO(Input, "{} controllers are currently connected", controller_count);
+
+    // Name every joystick, so that a pad SDL does not know as a gamepad shows up in the log.
+    int joystick_count{};
+    if (SDL_JoystickID* joysticks = SDL_GetJoysticks(&joystick_count)) {
+        for (int i = 0; i < joystick_count; ++i) {
+            const SDL_JoystickID id = joysticks[i];
+            char guid[33]{};
+            SDL_GUIDToString(SDL_GetJoystickGUIDForID(id), guid, sizeof(guid));
+            const char* name = SDL_GetJoystickNameForID(id);
+            LOG_INFO(Input, "Joystick '{}' {:04x}:{:04x} guid {} gamepad: {}", name ? name : "?",
+                     SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id), guid,
+                     SDL_IsGamepad(id));
+        }
+        SDL_free(joysticks);
+    }
 
     std::unordered_set<SDL_JoystickID> assigned_ids;
     std::array<bool, 4> slot_taken{false, false, false, false};

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-02.
 
 #pragma once
 
@@ -72,6 +73,8 @@ struct SamplerBlock {
     u32 numRepeats{};
     double position{};
     u32 countedFrames{};
+    u32 dataSize{};
+    uintptr_t userData{};
 };
 
 struct Atrac9HandleDeleter {
@@ -100,12 +103,29 @@ public:
         return numDecodedSamples;
     }
 
+    /// Bytes of the queued (possibly compressed) data consumed so far.
     u64 DecodedDataSize() const {
-        return numDecodedSamples * frameBytes;
+        return decodedBytes;
     }
 
+    /// Start of the block that is playing, or of the last one played.
     const void* WaveformData() const {
-        return waveformData;
+        return blocks.empty() ? waveformData : blocks.front().data;
+    }
+
+    uintptr_t UserData() const {
+        return blocks.empty() ? userData : blocks.front().userData;
+    }
+
+    u32 NumQueuedBlocks() const {
+        return static_cast<u32>(blocks.size());
+    }
+
+    /// True once every queued block has been played to its end.
+    bool RanOut() const {
+        return numDecodedSamples > 0 &&
+               (blocks.empty() || (blocks.size() == 1 && blocks.front().numRepeats == 0 &&
+                                   blocks.front().position >= blocks.front().numFrames));
     }
 
     bool playing{};
@@ -117,7 +137,9 @@ private:
     u32 sampleBytes{};
     u32 frameBytes{};
     u64 numDecodedSamples{};
+    u64 decodedBytes{};
     const void* waveformData{};
+    uintptr_t userData{};
     float pitchRatio{1.0f};
     std::unique_ptr<void, Atrac9HandleDeleter> at9Handle;
     int at9Channels{};

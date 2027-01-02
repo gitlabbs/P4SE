@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-02.
 
 #pragma once
 
@@ -146,6 +147,19 @@ struct OrbisNgs2SamplerVoiceState {
     u64 userData;
     const void* waveformData;
 };
+
+/// State of a voice in a custom sampler rack: same size, different order.
+struct OrbisNgs2CustomSamplerVoiceState {
+    OrbisNgs2VoiceState voiceState;
+    u32 reserved;
+    const void* waveformData;
+    u64 numDecodedSamples;
+    u64 decodedDataSize;
+    u64 userData;
+    u32 numQueuedBlocks;
+    u32 reserved2;
+};
+static_assert(sizeof(OrbisNgs2CustomSamplerVoiceState) == sizeof(OrbisNgs2SamplerVoiceState));
 
 struct OrbisNgs2SamplerRackInfo {
     OrbisNgs2RackInfo rackInfo;

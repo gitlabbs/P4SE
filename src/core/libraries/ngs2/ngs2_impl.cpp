@@ -52,6 +52,9 @@ constexpr u32 MaxGrainSamples = 1024;
 constexpr u32 FirmwareRackOptionFlags = 0xc0000000;
 
 constexpr u32 StateFlagInUse = 1;
+constexpr u32 StateFlagPlaying = 2;
+constexpr u32 StateFlagPaused = 4;
+constexpr u32 StateFlagStopped = 8;
 
 struct Voice {
     OrbisNgs2Handle handle{};
@@ -531,6 +534,11 @@ s32 CreateSystem(const OrbisNgs2SystemOption& option, const OrbisNgs2ContextBuff
     return ORBIS_NGS2_ERROR_EMPTY_BUFFER;
 }
 
+void ResetVoicePorts(const Rack& rack, VoiceRuntime& runtime) {
+    runtime.ports.assign(rack.config.option.maxPorts, VoicePort{});
+    runtime.matrices.assign(rack.config.option.maxMatrices, {});
+}
+
 s32 CreateRack(const std::shared_ptr<System>& system, const RackConfig& config,
                const OrbisNgs2ContextBufferInfo& buffer, OrbisNgs2BufferFreeHandler freeHandler,
                OrbisNgs2Handle* outHandle) {
@@ -557,6 +565,9 @@ s32 CreateRack(const std::shared_ptr<System>& system, const RackConfig& config,
         if (config.type == RackType::Sampler || config.type == RackType::Effect ||
             config.type == RackType::Mastering) {
             rack->runtime.resize(config.option.maxVoices);
+            for (auto& runtime : rack->runtime) {
+                ResetVoicePorts(*rack, runtime);
+            }
         }
 
         auto& info = *rack->info;
@@ -609,11 +620,6 @@ const OrbisNgs2VoiceParamHeader* NextParam(const OrbisNgs2VoiceParamHeader* head
 template <typename T>
 const T& ParamAs(const OrbisNgs2VoiceParamHeader& header) {
     return reinterpret_cast<const T&>(header);
-}
-
-void ResetVoicePorts(const Rack& rack, VoiceRuntime& runtime) {
-    runtime.ports.assign(rack.config.option.maxPorts, VoicePort{});
-    runtime.matrices.assign(rack.config.option.maxMatrices, {});
 }
 
 s32 ApplyVoiceEvent(const HandleEntry& entry, u32 eventId) {
@@ -691,6 +697,11 @@ s32 ApplyVoiceParam(const HandleEntry& entry, const OrbisNgs2VoiceParamHeader& h
     u32 param_id = header.id;
     if (rack.config.customId && (param_id >> 16) == rack.config.customId) {
         param_id = (static_cast<u32>(rack.config.id) << 16) | (param_id & 0xffff);
+    }
+
+    // The reverb rack numbers its setup 0x20010000, under its own rack id.
+    if (rack.config.id == RackId::Reverb && param_id == 0x20010000) {
+        param_id = static_cast<u32>(VoiceParamId::SubmixerSetup);
     }
 
     switch (static_cast<VoiceParamId>(param_id)) {
@@ -790,7 +801,6 @@ s32 ApplyVoiceParam(const HandleEntry& entry, const OrbisNgs2VoiceParamHeader& h
         const auto result =
             runtime.sampler.Setup(ParamAs<OrbisNgs2SamplerVoiceSetupParam>(header).format);
         if (result >= 0) {
-            ResetVoicePorts(rack, runtime);
             state |= StateFlagInUse;
         }
         return result;
@@ -819,22 +829,19 @@ s32 ApplyVoiceParam(const HandleEntry& entry, const OrbisNgs2VoiceParamHeader& h
         if (rack.config.id != RackId::Submixer && rack.config.id != RackId::Reverb) {
             return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_ID;
         }
-        s32 result = ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_SIZE;
-        if (rack.config.id == RackId::Submixer) {
-            if (!sizeIs(sizeof(OrbisNgs2SubmixerVoiceSetupParam))) {
-                return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_SIZE;
-            }
-            result = runtime.mastering.Setup(
-                ParamAs<OrbisNgs2SubmixerVoiceSetupParam>(header).numIoChannels);
-        } else {
-            if (!sizeIs(sizeof(OrbisNgs2ReverbVoiceSetupParam))) {
-                return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_SIZE;
-            }
-            result = runtime.mastering.Setup(
-                ParamAs<OrbisNgs2ReverbVoiceSetupParam>(header).numInputChannels);
+        // Setup parameters of custom and reverb racks are longer than the submixer one and
+        // differ in what follows the channel count, which is all that is used here.
+        if (header.size < sizeof(OrbisNgs2SubmixerVoiceSetupParam)) {
+            return ORBIS_NGS2_ERROR_INVALID_VOICE_CONTROL_SIZE;
         }
+        u32 channels = ParamAs<OrbisNgs2SubmixerVoiceSetupParam>(header).numIoChannels;
+        if (channels < 1 || channels > MaxVoiceChannels) {
+            LOG_WARNING(Lib_Ngs2, "Bus setup {:#x} of size {} names {} channels, using 8",
+                        header.id, header.size, channels);
+            channels = MaxVoiceChannels;
+        }
+        const auto result = runtime.mastering.Setup(channels);
         if (result >= 0) {
-            ResetVoicePorts(rack, runtime);
             state |= StateFlagInUse;
         }
         return result;
@@ -934,6 +941,15 @@ void ReportRender(std::span<const std::shared_ptr<Rack>> samplerRacks,
              "Render: samplers set up {}, most playing {}, of those routed {}, effect buses {}, "
              "mastering {}, output peak {:.4f}",
              setup, most_playing, most_routed, buses(effectRacks), buses(masteringRacks), peak);
+    for (const auto& rack : samplerRacks) {
+        for (const auto& runtime : rack->runtime) {
+            const auto& sampler = runtime.sampler;
+            if (sampler.IsSetup() && sampler.playing) {
+                LOG_INFO(Lib_Ngs2, "Render: playing voice decoded {} samples, {} blocks queued",
+                         sampler.NumDecodedSamples(), sampler.NumQueuedBlocks());
+            }
+        }
+    }
     peak = 0.0f;
     most_playing = 0;
     most_routed = 0;
@@ -1494,13 +1510,32 @@ s32 VoiceGetOwner(OrbisNgs2Handle voiceHandle, OrbisNgs2Handle* outRackHandle, u
     return ORBIS_OK;
 }
 
+u32 CurrentStateFlags(const Rack& rack, u32 voiceIndex) {
+    u32 flags = rack.voices[voiceIndex].state;
+    if (!(flags & StateFlagInUse) || voiceIndex >= rack.runtime.size()) {
+        return flags;
+    }
+    const auto& runtime = rack.runtime[voiceIndex];
+    if (rack.config.id != RackId::Sampler) {
+        return runtime.mastering.playing ? flags | StateFlagPlaying : flags;
+    }
+    const auto& sampler = runtime.sampler;
+    if (sampler.paused) {
+        return flags | StateFlagPlaying | StateFlagPaused;
+    }
+    if (sampler.playing && !sampler.RanOut()) {
+        return flags | StateFlagPlaying;
+    }
+    return sampler.NumDecodedSamples() > 0 ? flags | StateFlagStopped : flags;
+}
+
 s32 VoiceGetStateFlags(OrbisNgs2Handle voiceHandle, u32* outStateFlags) {
     if (!outStateFlags) {
         return ORBIS_NGS2_ERROR_INVALID_OUT_ADDRESS;
     }
 
     auto voice = LockedHandle{voiceHandle, HandleType::Voice};
-    *outStateFlags = voice ? voice.entry.rack->voices[voice.entry.voiceIndex].state : 0;
+    *outStateFlags = voice ? CurrentStateFlags(*voice.entry.rack, voice.entry.voiceIndex) : 0;
     return voice ? ORBIS_OK : ORBIS_NGS2_ERROR_INVALID_VOICE_HANDLE;
 }
 
@@ -1527,13 +1562,23 @@ s32 VoiceGetState(OrbisNgs2Handle voiceHandle, OrbisNgs2VoiceState* outState, si
     // Firmware accepts intermediate sizes without writing any part of the state.
     if (stateSize == sizeof(*outState) || stateSize >= fullSize) {
         std::memset(outState, 0, stateSize == sizeof(*outState) ? sizeof(*outState) : fullSize);
-        outState->stateFlags = voice.entry.rack->voices[voice.entry.voiceIndex].state;
+        outState->stateFlags = CurrentStateFlags(*voice.entry.rack, voice.entry.voiceIndex);
         if (id == RackId::Sampler && stateSize >= fullSize) {
             const auto& sampler = voice.entry.rack->runtime[voice.entry.voiceIndex].sampler;
-            auto* samplerState = reinterpret_cast<OrbisNgs2SamplerVoiceState*>(outState);
-            samplerState->numDecodedSamples = sampler.NumDecodedSamples();
-            samplerState->decodedDataSize = sampler.DecodedDataSize();
-            samplerState->waveformData = sampler.WaveformData();
+            if (voice.entry.rack->config.customId) {
+                auto* samplerState = reinterpret_cast<OrbisNgs2CustomSamplerVoiceState*>(outState);
+                samplerState->waveformData = sampler.WaveformData();
+                samplerState->numDecodedSamples = sampler.NumDecodedSamples();
+                samplerState->decodedDataSize = sampler.DecodedDataSize();
+                samplerState->userData = sampler.UserData();
+                samplerState->numQueuedBlocks = sampler.NumQueuedBlocks();
+            } else {
+                auto* samplerState = reinterpret_cast<OrbisNgs2SamplerVoiceState*>(outState);
+                samplerState->numDecodedSamples = sampler.NumDecodedSamples();
+                samplerState->decodedDataSize = sampler.DecodedDataSize();
+                samplerState->userData = sampler.UserData();
+                samplerState->waveformData = sampler.WaveformData();
+            }
         }
     }
 

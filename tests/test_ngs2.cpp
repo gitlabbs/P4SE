@@ -482,5 +482,98 @@ TEST(Ngs2Test, RackHandlePatchZeroBlockNoOpAndDestinationMajorMatrix) {
     Impl::SystemDestroy(sys, nullptr);
 }
 
+TEST(Ngs2Test, BusSetupOfCustomAndReverbRacksAndStreamVoiceState) {
+    OrbisNgs2ContextBufferInfo sysBuf{};
+    ASSERT_EQ(Impl::SystemQueryBufferSize(nullptr, &sysBuf), ORBIS_OK);
+    std::vector<u8> sysStorage(sysBuf.hostBufferSize);
+    sysBuf.hostBuffer = sysStorage.data();
+    OrbisNgs2Handle sys = 0;
+    ASSERT_EQ(Impl::SystemCreate(nullptr, &sysBuf, &sys), ORBIS_OK);
+
+    std::array<std::vector<u8>, 3> storage;
+    auto createVoice = [sys](u32 rackId, std::vector<u8>& memory) {
+        OrbisNgs2ContextBufferInfo buf{};
+        EXPECT_EQ(Impl::RackQueryBufferSize(rackId, nullptr, &buf), ORBIS_OK);
+        memory.resize(buf.hostBufferSize);
+        buf.hostBuffer = memory.data();
+        OrbisNgs2Handle rack = 0, voice = 0;
+        EXPECT_EQ(Impl::RackCreate(sys, rackId, nullptr, &buf, &rack), ORBIS_OK);
+        EXPECT_EQ(Impl::RackGetVoiceHandle(rack, 0, &voice), ORBIS_OK);
+        return voice;
+    };
+    const auto sampler = createVoice(0x4001, storage[0]);
+    const auto submixer = createVoice(0x4002, storage[1]);
+    const auto reverb = createVoice(0x2001, storage[2]);
+
+    // Bus setups that are longer than the built-in submixer one.
+    struct LongSetup {
+        OrbisNgs2VoiceParamHeader header;
+        u32 words[8];
+    } setup{};
+    setup.header.size = sizeof(setup);
+    setup.words[0] = 2;
+    setup.header.id = 0x40020000;
+    EXPECT_EQ(Impl::VoiceControl(submixer, &setup.header), ORBIS_OK);
+    setup.header.id = 0x20010000;
+    EXPECT_EQ(Impl::VoiceControl(reverb, &setup.header), ORBIS_OK);
+
+    // A port can be configured before the voice is set up.
+    OrbisNgs2VoicePortVolumeParam volume{};
+    volume.header.id = static_cast<u32>(VoiceParamId::PortVolume);
+    volume.header.size = sizeof(volume);
+    volume.level = 0.5f;
+    EXPECT_EQ(Impl::VoiceControl(sampler, &volume.header), ORBIS_OK);
+
+    OrbisNgs2SamplerVoiceSetupParam smpSetup{};
+    smpSetup.header.id = 0x40010000;
+    smpSetup.header.size = sizeof(smpSetup);
+    smpSetup.format.waveformType = static_cast<u32>(WaveformType::PcmI16LittleEndian);
+    smpSetup.format.numChannels = 1;
+    smpSetup.format.sampleRate = 48000;
+    ASSERT_EQ(Impl::VoiceControl(sampler, &smpSetup.header), ORBIS_OK);
+
+    std::array<s16, 300> pcm{};
+    OrbisNgs2WaveformBlock block{};
+    block.dataSize = sizeof(pcm);
+    block.userData = 0x1234;
+    OrbisNgs2SamplerVoiceWaveformBlocksParam blocks{};
+    blocks.header.id = 0x40010001;
+    blocks.header.size = sizeof(blocks);
+    blocks.data = pcm.data();
+    blocks.numBlocks = 1;
+    blocks.aBlock = &block;
+    ASSERT_EQ(Impl::VoiceControl(sampler, &blocks.header), ORBIS_OK);
+
+    OrbisNgs2VoiceEventParam play{};
+    play.header.id = static_cast<u32>(VoiceParamId::Event);
+    play.header.size = sizeof(play);
+    play.eventId = static_cast<u32>(VoiceEvent::Play);
+    ASSERT_EQ(Impl::VoiceControl(sampler, &play.header), ORBIS_OK);
+
+    std::vector<float> renderOut(256 * 2);
+    OrbisNgs2RenderBufferInfo bufInfo{};
+    bufInfo.buffer = renderOut.data();
+    bufInfo.bufferSize = static_cast<u32>(renderOut.size() * sizeof(float));
+    bufInfo.waveformType = static_cast<u32>(WaveformType::PcmF32LittleEndian);
+    bufInfo.numChannels = 2;
+    ASSERT_EQ(Impl::SystemRender(sys, &bufInfo, 1), ORBIS_OK);
+
+    OrbisNgs2CustomSamplerVoiceState state{};
+    ASSERT_EQ(Impl::VoiceGetState(sampler, &state.voiceState, sizeof(state)), ORBIS_OK);
+    EXPECT_EQ(state.voiceState.stateFlags, 3u); // in use, playing
+    EXPECT_EQ(state.waveformData, pcm.data());
+    EXPECT_EQ(state.userData, 0x1234u);
+    EXPECT_EQ(state.numDecodedSamples, 256u);
+    EXPECT_EQ(state.decodedDataSize, 512u);
+    EXPECT_EQ(state.numQueuedBlocks, 1u);
+
+    ASSERT_EQ(Impl::SystemRender(sys, &bufInfo, 1), ORBIS_OK);
+    u32 flags = 0;
+    ASSERT_EQ(Impl::VoiceGetStateFlags(sampler, &flags), ORBIS_OK);
+    EXPECT_EQ(flags, 9u); // in use, stopped: the data ran out
+
+    Impl::SystemDestroy(sys, nullptr);
+}
+
 } // namespace
 } // namespace Libraries::Ngs2

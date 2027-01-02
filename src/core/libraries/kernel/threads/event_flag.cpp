@@ -187,6 +187,13 @@ public:
     }
 
     void Set(u64 bits) {
+        if (m_name == "KtslMovieStream") {
+            static u32 logged = 0;
+            if (logged < 20) {
+                ++logged;
+                LOG_INFO(Kernel_Event, "KtslMovieStream set to {:#x}", bits);
+            }
+        }
         std::unique_lock lock{m_mutex};
 
         m_bits |= bits;

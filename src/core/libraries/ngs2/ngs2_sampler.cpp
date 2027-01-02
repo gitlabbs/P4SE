@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-02.
 
 #include <algorithm>
 #include <array>
@@ -246,7 +247,6 @@ s32 SamplerVoice::AddBlocks(const void* data, u32 numBlocks, const OrbisNgs2Wave
         return ORBIS_NGS2_ERROR_INVALID_WAVEFORM_BLOCK_ADDRESS;
     }
 
-    waveformData = data;
     const auto type = static_cast<WaveformType>(format.waveformType);
     const u32 channels = format.numChannels;
 
@@ -309,7 +309,9 @@ s32 SamplerVoice::AddBlocks(const void* data, u32 numBlocks, const OrbisNgs2Wave
                               .numFrames = numFrames,
                               .numRepeats = block.numRepeats,
                               .position = static_cast<double>(skipFrames),
-                              .countedFrames = skipFrames});
+                              .countedFrames = skipFrames,
+                              .dataSize = block.dataSize,
+                              .userData = block.userData});
             continue;
         }
 
@@ -335,7 +337,9 @@ s32 SamplerVoice::AddBlocks(const void* data, u32 numBlocks, const OrbisNgs2Wave
                               .numFrames = numFrames,
                               .numRepeats = block.numRepeats,
                               .position = static_cast<double>(skipFrames),
-                              .countedFrames = skipFrames});
+                              .countedFrames = skipFrames,
+                              .dataSize = block.dataSize,
+                              .userData = block.userData});
             continue;
         }
 
@@ -348,7 +352,9 @@ s32 SamplerVoice::AddBlocks(const void* data, u32 numBlocks, const OrbisNgs2Wave
                           .numFrames = numFrames,
                           .numRepeats = block.numRepeats,
                           .position = static_cast<double>(skipFrames),
-                          .countedFrames = skipFrames});
+                          .countedFrames = skipFrames,
+                              .dataSize = block.dataSize,
+                              .userData = block.userData});
     }
     return ORBIS_OK;
 }
@@ -361,7 +367,9 @@ void SamplerVoice::Reset() {
     sampleBytes = 0;
     frameBytes = 0;
     numDecodedSamples = 0;
+    decodedBytes = 0;
     waveformData = nullptr;
+    userData = 0;
     pitchRatio = 1.0f;
     at9Handle.reset();
     at9Channels = 0;
@@ -406,6 +414,8 @@ void SamplerVoice::Render(std::span<float> out, u32 numFrames, u32 systemSampleR
                 finished.position = carry;
                 finished.countedFrames = 0;
             } else {
+                waveformData = finished.data;
+                userData = finished.userData;
                 blocks.pop_front();
                 if (!blocks.empty()) {
                     blocks.front().position += carry;
@@ -444,6 +454,10 @@ void SamplerVoice::Render(std::span<float> out, u32 numFrames, u32 systemSampleR
         block.position += step;
         const u32 reached = std::min(static_cast<u32>(block.position), block.numFrames);
         numDecodedSamples += reached - block.countedFrames;
+        if (block.numFrames > 0) {
+            decodedBytes += static_cast<u64>(block.dataSize) * reached / block.numFrames -
+                            static_cast<u64>(block.dataSize) * block.countedFrames / block.numFrames;
+        }
         block.countedFrames = reached;
     }
 }

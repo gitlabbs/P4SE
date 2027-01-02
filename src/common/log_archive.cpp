@@ -142,7 +142,7 @@ std::optional<std::filesystem::path> SaveLogArchive() {
 
     const auto user_dir = FS::GetUserPath(FS::PathType::UserDir);
     const std::time_t now = std::time(nullptr);
-    const auto path = user_dir / "log_archives" /
+    const auto path = FS::GetUserPath(FS::PathType::LogDir).parent_path() / "archives" /
                       fmt::format("P4SE_v{}_{:%Y-%m-%d_%H-%M-%S}.zip", P4SE_VERSION,
                                   *std::localtime(&now));
 

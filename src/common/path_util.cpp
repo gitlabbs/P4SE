@@ -86,47 +86,106 @@ static std::optional<std::filesystem::path> GetBundleParentDirectory() {
 }
 #endif
 
+// P4SE keeps everything in "Documents\doax3", in folders named by what they hold. Builds before 15
+// used "user" next to p4se.exe; that folder is copied over once and left untouched.
+struct DataLayout {
+    std::filesystem::path root;
+    bool documents; // false: the old "user" layout
+};
+
 #ifdef _WIN32
-// Everything lives in "user" next to p4se.exe, so one folder holds the whole emulator and a new
-// build can be unpacked over the old one. AppData is only used if that folder cannot be written.
-static std::filesystem::path WindowsUserDir() {
+static constexpr auto DATA_MARKER = "p4se-data.txt";
+
+static bool CopyTree(const std::filesystem::path& from, const std::filesystem::path& to) {
+    std::error_code ec;
+    if (!std::filesystem::exists(from, ec)) {
+        return true;
+    }
+    std::filesystem::create_directories(to.parent_path(), ec);
+    std::filesystem::copy(from, to,
+                          std::filesystem::copy_options::recursive |
+                              std::filesystem::copy_options::overwrite_existing,
+                          ec);
+    return !ec;
+}
+
+/// Copies an old "user" folder into the new layout. False if anything could not be copied.
+static bool CopyOldData(const std::filesystem::path& old_dir, const std::filesystem::path& root) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    bool ok = true;
+    for (fs::directory_iterator it(old_dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto name = it->path().filename().string();
+        if (name == "log" || name == "log_archives") {
+            continue;
+        }
+        if (name == "cache" || name == "input_config" || name == "custom_configs" ||
+            name == "addcont" || name == "mnt" || name == "host_overrides" ||
+            name == "avatar_cache" || !it->is_directory(ec)) {
+            ok &= CopyTree(it->path(), root / name);
+        } else if (name == "screenshots") {
+            ok &= CopyTree(it->path(), root / "image");
+        } else if (name != "home") {
+            ok &= CopyTree(it->path(), root / "system" / name);
+        }
+    }
+    ok &= !ec;
+    for (fs::directory_iterator it(old_dir / "home", ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_directory(ec)) {
+            continue;
+        }
+        const auto user = it->path().filename();
+        for (fs::directory_iterator entry(it->path(), ec); !ec && entry != end;
+             entry.increment(ec)) {
+            const auto name = entry->path().filename();
+            ok &= CopyTree(entry->path(), name == "savedata"
+                                              ? root / "saves" / user
+                                              : root / "system" / "home" / user / name);
+        }
+        ok &= !ec;
+    }
+    return ok;
+}
+
+static DataLayout WindowsDataLayout() {
+    namespace fs = std::filesystem;
     std::wstring module(32768, L'\0');
     const DWORD length =
         GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
     module.resize(length);
-    const auto portable = std::filesystem::path(module).parent_path() / PORTABLE_DIR;
+    const auto old_dir = fs::path(module).parent_path() / PORTABLE_DIR;
 
-    wchar_t appdata[MAX_PATH] = {0};
-    SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appdata);
-    const auto old_dir = std::filesystem::path(appdata) / "P4SE";
-
+    // The real Documents folder, which may have been moved, for example into OneDrive.
+    wchar_t documents[MAX_PATH] = {0};
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL | CSIDL_FLAG_CREATE, nullptr, 0,
+                                documents))) {
+        return {old_dir, false};
+    }
+    const auto root = fs::path(documents) / "doax3";
     std::error_code ec;
-    if (std::filesystem::exists(portable, ec)) {
-        return portable;
+    if (fs::exists(root / DATA_MARKER, ec)) {
+        return {root, true};
     }
-    // Bring over what earlier builds kept in AppData.
-    if (std::filesystem::exists(old_dir, ec)) {
-        std::filesystem::rename(old_dir, portable, ec);
-        if (!ec) {
-            return portable;
-        }
-        std::filesystem::copy(old_dir, portable, std::filesystem::copy_options::recursive, ec);
-        if (!ec) {
-            return portable;
-        }
-        std::error_code cleanup;
-        std::filesystem::remove_all(portable, cleanup);
-        return old_dir;
+    fs::create_directories(root, ec);
+    if (ec || (fs::exists(old_dir, ec) && !CopyOldData(old_dir, root))) {
+        // Keep using the old folder, so that no save seems to disappear; retried next start.
+        return {old_dir, false};
     }
-    std::filesystem::create_directories(portable, ec);
-    return ec ? old_dir : portable;
+    std::ofstream marker(root / DATA_MARKER);
+    marker << "P4SE data folder.\n"
+              "saves  - game saves\nimage  - photos and screenshots\n"
+              "cache  - shader cache\nlogs   - logs (archives holds the saved ones)\n"
+              "system - everything else the emulator needs\n";
+    marker.close();
+    return marker ? DataLayout{root, true} : DataLayout{old_dir, false};
 }
 #endif
 
 static auto UserPaths = [] {
 #ifdef _WIN32
-    const auto user_dir = WindowsUserDir();
+    const auto [user_dir, documents] = WindowsDataLayout();
 #else
+    constexpr bool documents = false;
     // Try the portable user directory first.
     auto user_dir = std::filesystem::current_path() / PORTABLE_DIR;
     if (!std::filesystem::exists(user_dir)) {
@@ -152,29 +211,37 @@ static auto UserPaths = [] {
         paths.insert_or_assign(shad_path, new_path);
     };
 
+    // Technical folders go under "system", out of the way of saves and pictures.
+    const auto system_dir = documents ? user_dir / "system" : user_dir;
+
     create_path(PathType::UserDir, user_dir);
-    create_path(PathType::LogDir, user_dir / LOG_DIR);
-    create_path(PathType::ScreenshotsDir, user_dir / SCREENSHOTS_DIR);
-    create_path(PathType::ShaderDir, user_dir / SHADER_DIR);
-    create_path(PathType::GameDataDir, user_dir / GAMEDATA_DIR);
-    create_path(PathType::TempDataDir, user_dir / TEMPDATA_DIR);
-    create_path(PathType::SysModuleDir, user_dir / SYSMODULES_DIR);
-    create_path(PathType::DownloadDir, user_dir / DOWNLOAD_DIR);
-    create_path(PathType::CapturesDir, user_dir / CAPTURES_DIR);
-    create_path(PathType::CheatsDir, user_dir / CHEATS_DIR);
-    create_path(PathType::PatchesDir, user_dir / PATCHES_DIR);
-    create_path(PathType::MetaDataDir, user_dir / METADATA_DIR);
-    create_path(PathType::CustomTrophy, user_dir / CUSTOM_TROPHY);
+    create_path(PathType::LogDir, documents ? user_dir / "logs" / "game" : user_dir / LOG_DIR);
+    create_path(PathType::ScreenshotsDir, user_dir / (documents ? "image" : SCREENSHOTS_DIR));
+    create_path(PathType::ShaderDir, system_dir / SHADER_DIR);
+    create_path(PathType::GameDataDir, system_dir / GAMEDATA_DIR);
+    create_path(PathType::TempDataDir, system_dir / TEMPDATA_DIR);
+    create_path(PathType::SysModuleDir, system_dir / SYSMODULES_DIR);
+    create_path(PathType::DownloadDir, system_dir / DOWNLOAD_DIR);
+    create_path(PathType::CapturesDir, system_dir / CAPTURES_DIR);
+    create_path(PathType::CheatsDir, system_dir / CHEATS_DIR);
+    create_path(PathType::PatchesDir, system_dir / PATCHES_DIR);
+    create_path(PathType::MetaDataDir, system_dir / METADATA_DIR);
+    create_path(PathType::CustomTrophy, system_dir / CUSTOM_TROPHY);
     create_path(PathType::CustomConfigs, user_dir / CUSTOM_CONFIGS);
     create_path(PathType::CacheDir, user_dir / CACHE_DIR);
-    create_path(PathType::FontsDir, user_dir / FONTS_DIR);
-    create_path(PathType::ImeDictionaryDir, user_dir / IME_DICTIONARY_DIR);
-    create_path(PathType::TrophyDir, user_dir / TROPHY_DIR);
-    create_path(PathType::HomeDir, user_dir / HOME_DIR);
-    create_path(PathType::CustomModulesDir, user_dir / CUSTOM_MODULES_DIR);
-    create_path(PathType::LicensesDir, user_dir / LICENSES_DIR);
+    create_path(PathType::FontsDir, system_dir / FONTS_DIR);
+    create_path(PathType::ImeDictionaryDir, system_dir / IME_DICTIONARY_DIR);
+    create_path(PathType::TrophyDir, system_dir / TROPHY_DIR);
+    create_path(PathType::HomeDir, system_dir / HOME_DIR);
+    create_path(PathType::CustomModulesDir, system_dir / CUSTOM_MODULES_DIR);
+    create_path(PathType::LicensesDir, system_dir / LICENSES_DIR);
+    if (documents) {
+        create_path(PathType::SavesDir, user_dir / "saves");
+    } else {
+        paths.insert_or_assign(PathType::SavesDir, fs::path{});
+    }
 
-    std::ofstream notice_file(user_dir / CUSTOM_TROPHY / "Notice.txt");
+    std::ofstream notice_file(system_dir / CUSTOM_TROPHY / "Notice.txt");
     if (notice_file.is_open()) {
         notice_file
             << "++++++++++++++++++++++++++++++++\n+ Custom Trophy Images / Sound "

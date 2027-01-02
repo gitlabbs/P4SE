@@ -7,7 +7,7 @@
 #include <string_view>
 #include "common/types.h"
 
-// Pictures taken in the game's photo mode, kept in "Pictures\doax3".
+// Pictures taken in the game's photo mode, kept in Documents\doax3\image.
 namespace Core::PhotoAlbum {
 
 /// New file name in the album, creating the folder on first use.

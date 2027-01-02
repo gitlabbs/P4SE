@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-02.
 
 #pragma once
 
@@ -52,6 +53,10 @@ class SaveInstance {
     bool read_only{};
 
 public:
+    // P4SE: location of all saves of one user
+    static std::filesystem::path MakeUserSavePath(
+        Libraries::UserService::OrbisUserServiceUserId user_id);
+
     // Location of all save data for a title
     static std::filesystem::path MakeTitleSavePath(
         Libraries::UserService::OrbisUserServiceUserId user_id, std::string_view game_serial);

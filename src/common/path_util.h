@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified by the P4SE project, 2027-01-02.
 
 #pragma once
 
@@ -31,6 +32,7 @@ enum class PathType {
     CustomModulesDir, // Where custom modules are stored.
     LicensesDir,      // Where license files are stored.
     ImeDictionaryDir,
+    SavesDir, // P4SE: game saves by user id. Empty where saves stay under HomeDir.
 };
 
 constexpr auto PORTABLE_DIR = "user";

@@ -9,33 +9,15 @@
 #include "common/path_util.h"
 #include "core/photo_album.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#include <shlobj.h>
-#endif
-
 namespace Core::PhotoAlbum {
 
 static std::atomic<u32> frame_requests{0};
 
 static std::filesystem::path AlbumDir() {
-    std::filesystem::path dir;
-#ifdef _WIN32
-    // The real Pictures folder, which may have been moved, for example into OneDrive.
-    PWSTR pictures = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, KF_FLAG_CREATE, nullptr, &pictures))) {
-        dir = std::filesystem::path(pictures) / "doax3";
-    }
-    CoTaskMemFree(pictures);
-#endif
+    // "Documents\\doax3\\image", next to the emulator's own screenshots.
+    const auto dir = Common::FS::GetUserPath(Common::FS::PathType::ScreenshotsDir);
     std::error_code ec;
-    if (!dir.empty()) {
-        std::filesystem::create_directories(dir, ec);
-    }
-    if (dir.empty() || ec) {
-        dir = Common::FS::GetUserPath(Common::FS::PathType::ScreenshotsDir) / "doax3";
-        std::filesystem::create_directories(dir, ec);
-    }
+    std::filesystem::create_directories(dir, ec);
     return dir;
 }
 

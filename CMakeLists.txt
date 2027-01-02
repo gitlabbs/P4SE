@@ -1031,6 +1031,7 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/file_sys/ifile.h
          src/core/file_sys/backends/host_fs.cpp
          src/core/file_sys/backends/host_fs.h
+         src/core/file_format/pkg/pkg_xts.h
          src/core/file_format/pkg/pkg_archive.cpp
          src/core/file_format/pkg/pkg_archive.h
          src/core/file_format/pkg/pkg_entry_names.h
@@ -1388,6 +1389,7 @@ set(INPUT src/input/controller.cpp
           src/input/controller_state.cpp
           src/input/input_handler.cpp
           src/input/input_handler.h
+          src/input/pad_layout.h
           src/input/input_mouse.cpp
           src/input/input_mouse.h
 )

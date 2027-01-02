@@ -16,6 +16,7 @@
 #include "core/file_format/pkg/pkg_archive.h"
 #include "core/file_format/pkg/pkg_entry_names.h"
 #include "core/file_format/pkg/pkg_keys.h"
+#include "core/file_format/pkg/pkg_xts.h"
 
 namespace Core::Pkg {
 
@@ -279,30 +280,9 @@ bool PkgArchive::ReadDecrypted(std::uint64_t offset, std::uint8_t* dst, std::uin
         return false;
     }
 
-    std::array<std::uint8_t, 32> xts_key;
-    std::copy(data_key.begin(), data_key.end(), xts_key.begin());
-    std::copy(tweak_key.begin(), tweak_key.end(), xts_key.begin() + 16);
-    const std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> ctx{EVP_CIPHER_CTX_new(),
-                                                                              &EVP_CIPHER_CTX_free};
-    if (!ctx || EVP_DecryptInit_ex(ctx.get(), EVP_aes_128_xts(), nullptr, xts_key.data(),
-                                   nullptr) != 1) {
-        return false;
-    }
-    std::array<std::uint8_t, SectorSize> plain;
-    for (std::uint64_t sector = first; sector <= last; ++sector) {
-        if (sector < FirstEncryptedSector) {
-            continue;
-        }
-        std::uint8_t* p = data.data() + (sector - first) * SectorSize;
-        std::array<std::uint8_t, 16> tweak{};
-        std::memcpy(tweak.data(), &sector, sizeof(sector));
-        int length = 0;
-        if (EVP_DecryptInit_ex(ctx.get(), nullptr, nullptr, nullptr, tweak.data()) != 1 ||
-            EVP_DecryptUpdate(ctx.get(), plain.data(), &length, p, SectorSize) != 1 ||
-            length != static_cast<int>(SectorSize)) {
-            return false;
-        }
-        std::memcpy(p, plain.data(), SectorSize);
+    const XtsDecryptor xts{data_key.data(), tweak_key.data()};
+    for (std::uint64_t sector = std::max(first, FirstEncryptedSector); sector <= last; ++sector) {
+        xts.DecryptSector(sector, data.data() + (sector - first) * SectorSize, SectorSize);
     }
     std::memcpy(dst, data.data() + (offset - first * SectorSize), size);
     return true;

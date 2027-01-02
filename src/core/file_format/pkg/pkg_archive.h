@@ -91,7 +91,7 @@ private:
     std::vector<Entry> entries;
     std::vector<Node> nodes;
 
-    static constexpr std::size_t CacheBlocks = 512; // 32 MiB
+    static constexpr std::size_t CacheBlocks = 4096; // 256 MiB
     std::list<std::pair<std::uint64_t, Block>> cache;
     std::unordered_map<std::uint64_t, decltype(cache)::iterator> cache_index;
 };

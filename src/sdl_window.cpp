@@ -29,6 +29,7 @@
 #include "imgui/renderer/imgui_core.h"
 #include "input/controller.h"
 #include "input/input_handler.h"
+#include "input/pad_layout.h"
 #include "input/input_mouse.h"
 #include "sdl_window.h"
 #include "video_core/renderdoc.h"
@@ -320,7 +321,20 @@ void WindowSDL::WaitEvent() {
     case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
     case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
     case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
-        OnGamepadEvent(&event);
+        if ((event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+             event.type == SDL_EVENT_GAMEPAD_BUTTON_UP) &&
+            !Input::g_pad_by_position) {
+            // A copy, so that the emulator's own dialogs still see the real buttons.
+            SDL_Event swapped = event;
+            if (swapped.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) {
+                swapped.gbutton.button = SDL_GAMEPAD_BUTTON_WEST;
+            } else if (swapped.gbutton.button == SDL_GAMEPAD_BUTTON_WEST) {
+                swapped.gbutton.button = SDL_GAMEPAD_BUTTON_SOUTH;
+            }
+            OnGamepadEvent(&swapped);
+        } else {
+            OnGamepadEvent(&event);
+        }
         break;
     case SDL_EVENT_QUIT:
         is_open = false;

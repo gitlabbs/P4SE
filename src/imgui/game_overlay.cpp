@@ -8,6 +8,7 @@
 
 #include "core/frame_stats.h"
 #include "imgui/game_overlay.h"
+#include "input/pad_layout.h"
 
 namespace Overlay {
 
@@ -29,14 +30,30 @@ struct Hint {
     const char* action;
 };
 
-// Face buttons of an Xbox style pad, such as the Flydigi Direwolf 3. The game confirms with circle.
-constexpr Hint PadHints[] = {
+// Face buttons of the Flydigi Direwolf 3. The game confirms with circle.
+constexpr Hint ByLetterHints[] = {
+    {"B", Symbol::Circle, "ОК"},
+    {"X", Symbol::Cross, "назад"},
+    {"A", Symbol::Square, ""},
+    {"Y", Symbol::Triangle, ""},
+    {"LB RB", Symbol::None, "L1 R1"},
+    {"LT RT", Symbol::None, "L2 R2"},
+    {"START", Symbol::None, "Options"},
+    {"SELECT", Symbol::None, "тачпад"},
+    {"Ctrl+F1", Symbol::None, "A/X"},
+    {"F1", Symbol::None, "скрыть"},
+};
+
+constexpr Hint ByPositionHints[] = {
     {"B", Symbol::Circle, "ОК"},
     {"A", Symbol::Cross, "назад"},
     {"X", Symbol::Square, ""},
     {"Y", Symbol::Triangle, ""},
+    {"LB RB", Symbol::None, "L1 R1"},
+    {"LT RT", Symbol::None, "L2 R2"},
     {"START", Symbol::None, "Options"},
     {"SELECT", Symbol::None, "тачпад"},
+    {"Ctrl+F1", Symbol::None, "A/X"},
     {"F1", Symbol::None, "скрыть"},
 };
 
@@ -159,14 +176,21 @@ void DrawFrameStats() {
 void DrawButtonHints() {
     static bool visible = true;
     if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) {
-        visible = !visible;
+        if (ImGui::GetIO().KeyCtrl) {
+            Input::g_pad_by_position = !Input::g_pad_by_position;
+            visible = true;
+        } else {
+            visible = !visible;
+        }
     }
     if (!visible) {
         return;
     }
     const bool pad = SDL_HasGamepad();
-    const std::span<const Hint> hints =
-        pad ? std::span<const Hint>{PadHints} : std::span<const Hint>{KeyboardHints};
+    const std::span<const Hint> pad_hints = Input::g_pad_by_position
+                                                ? std::span<const Hint>{ByPositionHints}
+                                                : std::span<const Hint>{ByLetterHints};
+    const std::span<const Hint> hints = pad ? pad_hints : std::span<const Hint>{KeyboardHints};
     const char* note = pad ? nullptr : "Геймпад не найден, клавиатура:";
 
     const ImVec2 display = ImGui::GetIO().DisplaySize;

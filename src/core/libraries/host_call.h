@@ -26,11 +26,14 @@ inline constexpr u32 HleTraceLimit = 8;
 /// Writes the result an HLE function handed back to the game. `signature` names the function.
 void TraceHleResult(const char* signature, u32 result, VAddr caller);
 
-/// Audio calls are logged even when they succeed, to show the order the game makes them in.
+/// Audio and network calls are logged even when they succeed, to show the order the game makes
+/// them in.
 constexpr bool IsTracedLibrary(std::string_view signature) {
     return signature.find("Ngs2") != std::string_view::npos ||
            signature.find("Audio") != std::string_view::npos ||
-           signature.find("Ajm") != std::string_view::npos;
+           signature.find("Ajm") != std::string_view::npos ||
+           signature.find("::Np") != std::string_view::npos ||
+           signature.find("::Http") != std::string_view::npos;
 }
 
 /// The last HLE call of one thread, read by the watchdog when the picture stops updating.
